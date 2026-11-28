@@ -76,3 +76,71 @@ python3 tests/test_week6.py                         # cần MariaDB cục bộ
 
 - Thứ tự khóa (người review kiểm tra): khóa suất chiếu, mượn kết nối, transaction, trả kết nối, mở khóa. Không chờ khóa suất chiếu khi đang giữ kết nối, không lấy hai khóa cùng lúc.
 - Khóa chỉ có tác dụng trong một tiến trình server; tính đúng đắn giữa nhiều tiến trình vẫn dựa vào `FOR UPDATE` và ràng buộc UNIQUE.
+## 6. Kế hoạch tuần 7 – 9
+
+### Tuần 7 (đến 29/11): việc còn lại
+
+**Mốc nghiệm thu:** Console chọn 3 ghế, thanh toán trừ ví, sinh 3 vé. Hai client tranh cùng một ghế thì bên sau nhận `SEAT_TAKEN`.
+
+- **Minh: xong.** Còn lại: sửa theo góp ý review, ghi kết quả chạy `test_week7_booking.py` vào PR.
+- **Cao Anh**
+  - Review `dispatch.c` (cờ `OWN_DB`) và `server.c` (`sweeper_start()`).
+  - Giới hạn trần 120 client online, cấu hình được.
+  - Nhận `PING`, trả `PONG`.
+- **Hưng**
+  - Xác nhận cột `showtimes.price` và chạy `upgrade_week7.sql`.
+  - Chuyển `view_tickets` và `ticket_detail` sang prepared statement (hoàn tất Lỗi 6).
+  - Hoàn tất PBKDF2: bỏ cách đọc mật khẩu thuần văn bản còn sót.
+  - Rà soát mọi transaction: nhánh lỗi nào cũng ROLLBACK trước khi trả kết nối.
+- **Trang**
+  - Console: chỉ cho chọn ghế `AVAILABLE`, chọn 1 đến 10 ghế, `BOOK_TICKETS` rồi `PAY_BOOKING` hoặc `CANCEL_BOOKING`, xử lý mã mới.
+  - Bắt đầu sơ đồ ghế Qt và `QTimer` gửi `PING` mỗi 60 giây.
+  - Đọc lại `protocol.md`.
+
+---
+
+### Tuần 8 (30/11 đến 06/12): hoàn thiện Qt và kiểm thử tải
+
+**Mốc 06/12:** demo giữa kỳ đủ 3 vai trò trên Console và Qt; bài kiểm thử 100 client đạt 100%.
+
+- **Minh**
+  - `VIEW_PAYMENTS`: xem lịch sử giao dịch ví.
+  - Hủy vé đã mua: đổi đơn sang `CANCELLED`, xóa dòng trong `tickets`, hoàn tiền vào ví, ghi `REFUND` (chỉ khi còn từ 2 giờ trước giờ chiếu).
+  - Lệnh Admin cộng tiền giả lập vào ví (để thử tải và demo).
+  - Lệnh xem số dư (đang thiếu).
+  - Xóa `BOOK_TICKET` cũ khi client đã chuyển sang `BOOK_TICKETS`.
+- **Cao Anh**
+  - Script Python 100 client chạy đồng thời: đăng nhập, duyệt phim, xem ghế, đặt, trả tiền.
+  - Cần ít nhất 100 tài khoản. Kết quả đúng là `1210` hoặc `3032`; `3031` là lỗi.
+  - Kiểm tra không deadlock, không ghế bị bán trùng, pool 10 kết nối không nghẽn.
+  - Đặt timeout client từ 35 giây trở lên.
+- **Hưng**
+  - Rà soát ràng buộc Manager và Admin (xung đột lịch chiếu, không cho xóa user đang có vé).
+  - Thử tấn công nội bộ: SQL injection, tài khoản thường gọi lệnh Admin.
+  - Kiểm tra pool tự phục hồi khi ngắt kết nối MySQL.
+  - Đặt `innodb_lock_wait_timeout` hợp lý.
+- **Trang**
+  - Qt hoàn thiện sơ đồ ghế 4 màu: trắng (trống), vàng (đang giữ), đỏ (đã bán), xanh (đang chọn).
+  - Màn hình thanh toán có đồng hồ đếm ngược 10:00 và số dư ví.
+  - Lịch sử vé đã mua và nút hủy vé.
+  - Màn hình nạp và rút ví.
+
+---
+
+### Tuần 9 (07/12 đến 13/12): đóng băng mã nguồn
+
+**Mốc 13/12:** code freeze, gắn tag `v1.0`.
+
+- **Cả nhóm:** sửa lỗi phát hiện ở tuần 8, kiểm thử hồi quy sạch.
+- **Minh**
+  - Dọn mã nguồn, chú thích chuẩn các hàm đặt vé, thanh toán, hủy vé.
+  - Cùng Hưng viết báo cáo kỹ thuật và slide bảo vệ.
+- **Cao Anh**
+  - Tùy chọn: so sánh `poll()` + thread pool với mô hình đa luồng để lấy số liệu cho báo cáo.
+  - Ghi số đo giới hạn 120 client và kết quả 100 client.
+- **Hưng**
+  - Cài đặt sạch từ đầu (clean install) trên máy ảo Ubuntu theo `README.md`.
+  - Cùng Minh viết báo cáo kỹ thuật.
+- **Trang**
+  - Soạn kịch bản demo từng bước, quay sẵn video dự phòng.
+  - Sửa Báo cáo 2: mục 2.2 (pool thay cho mỗi luồng một kết nối), mục 2.3 (không còn `END`), phần thanh toán (ví nội bộ, không phải VNPAY).
