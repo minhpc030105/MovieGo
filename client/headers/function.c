@@ -96,6 +96,7 @@ void handleLogout(int sockfd, char *message){
 }
 
 void handleChangePassword(int sockfd, char *username, char *message){
+    (void)username;
     char oldPassword[255], newPassword[255];
     viewChangePassword(oldPassword, newPassword);
     makeChangePasswordMessage(oldPassword, newPassword, message);
@@ -457,6 +458,7 @@ void handleBrowseFilm(int sockfd){
 
 /*----------TICKET----------*/
 void handleViewTickets(int sockfd, char *username) {
+    (void)username;
     char message[2048];
 
     printf("\n=== MY TICKETS ===\n");
@@ -546,6 +548,7 @@ void handleViewTicketDetail(int sockfd){
 
 /*----------MANAGER--------*/
 void handleRequestManager(int sockfd, char *username, char *message) {
+    (void)username;
     int manager_choice = 0;
     do {
         viewManager();
@@ -859,6 +862,7 @@ void handleChangeUserRole(int sockfd){
 }
 
 void handleRequestAdmin(int sockfd, char *username, char *message){
+    (void)username;
     int admin_choice;
     do {
         viewAdmin();

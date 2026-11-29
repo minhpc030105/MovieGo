@@ -114,16 +114,25 @@ int main(void) {
     printf("--> PASS: Da tra du 10 ket noi, so ket noi ranh chinh xac la %d!\n\n", db_pool_available_count());
 
     /* Test 4: Kiem tra co che tu dong ket noi lai khi gap loi ket noi hoac o chua NULL */
-    printf("[4] Kiem tra phuc hoi ket noi khi o chua NULL hoac socket bi dong dot ngot...\n");
+    printf("[4] Kiem tra phuc hoi ket noi khi ket noi bi ngat tu phia MySQL server...\n");
     MYSQL *bad_conn = db_pool_acquire(1000);
     assert(bad_conn != NULL);
-    /* Chu dong dong socket de gay loi mysql_ping */
-    mysql_close(bad_conn);
+    unsigned long old_tid = mysql_thread_id(bad_conn);
     db_pool_release(bad_conn);
+
+    /* Mo ket noi phu de KILL session tren MySQL server, khong free(bad_conn) phia client */
+    MYSQL *killer = mysql_init(NULL);
+    assert(killer != NULL);
+    assert(mysql_real_connect(killer, host, user, pass, db, 0, getenv("MYSQL_UNIX_PORT"), 0) != NULL);
+    char kill_sql[64];
+    snprintf(kill_sql, sizeof(kill_sql), "KILL %lu", old_tid);
+    assert(mysql_query(killer, kill_sql) == 0);
+    mysql_close(killer);
 
     /* Lan muon tiep theo phai phat hien ping loi / NULL va tu dong ket noi lai thanh cong */
     MYSQL *recovered_conn = db_pool_acquire(2000);
     assert(recovered_conn != NULL);
+    assert(mysql_thread_id(recovered_conn) != old_tid);
     assert(mysql_query(recovered_conn, "SELECT 1") == 0);
     MYSQL_RES *res = mysql_store_result(recovered_conn);
     if (res) mysql_free_result(res);
