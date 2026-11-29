@@ -1,145 +1,162 @@
-# Tuần 7 (Minh): thay đổi so với kế hoạch sprint và việc từng người cần điều chỉnh
+# Tuần 7: thay đổi so với kế hoạch sprint, cách chạy test, kế hoạch tuần 7 – 9
 
-Áp dụng lên bản `MovieGo.zip` (sau tuần 6: đã có pool, đã bỏ cache, dispatcher mượn kết nối theo từng request).
+Trạng thái mã nguồn mô tả ở đây: nhánh `feature/booking-payment-week7` gồm `week7_booking.patch`, `week7_fix_clients.patch` và `week7_client_cap.patch` (giới hạn client). "Kế hoạch" nghĩa là `ke_hoach_sprint_moviego_2.pdf`.
 
-## 1. Đã làm gì (theo đúng việc tuần 7 của Minh)
+## 1. Thay đổi so với kế hoạch sprint
 
-| Việc trong kế hoạch | Kết quả |
-|---|---|
-| `SHOW_SEATS` 3 trạng thái | Mỗi ghế một dòng `SEAT\|id\|A-1\|AVAILABLE/HELD/BOOKED`. Đơn giữ ghế hết hạn tính là trống ngay (Điểm 6c) |
-| `BOOK_TICKETS` | Giữ 1-10 ghế 10 phút. `SELECT ... FOR UPDATE` trên suất chiếu, kiểm tra ghế bán/giữ, một ghế trùng thì từ chối cả đơn (3032). `total_amount` do server tính từ `showtimes.price` |
-| `PAY_BOOKING` | Một transaction: đổi PENDING thành PAID có điều kiện, trừ ví có điều kiện, phát hành vé, ghi `wallet_transactions`. Gọi lần hai trả 3033, không trừ tiền lần nữa |
-| `CANCEL_BOOKING` | Hủy đơn PENDING của chính người gọi, ghế được nhả ngay |
-| Sweeper | `sweeper_cancel_expired()` (SQL) và `sweeper_start()` (luồng nền, 10 giây/lần) |
-| Bỏ cache (Lỗi 9) | Đã xong từ bản MovieGo.zip của bạn, giữ nguyên |
+### 1.1 Chỗ code khác với kế hoạch (có chủ đích)
 
-## 2. Thay đổi so với kế hoạch sprint
+| # | Nội dung | Kế hoạch ghi | Hiện tại | Lý do |
+|---|---|---|---|---|
+| 1 | Số client tối đa | Trần 120 client online (Cao Anh, tuần 7) | `./server_out <port> [max_clients]`, mặc định **1000**, `0` = không giới hạn. Client vượt trần nhận khung `3031` rồi bị đóng. Server tự nâng giới hạn file descriptor và cảnh báo nếu thiếu | Giáo viên yêu cầu giới hạn đến từ phần cứng, không từ phần mềm. Số này đổi được và phải có số đo trong báo cáo. VM đang có `ulimit -n` 524288 |
+| 2 | Hàng đợi kết nối | Không nêu | `listen` backlog 20 lên **512**. `accept()` gặp hết fd/bộ nhớ thì chờ 10 ms rồi tiếp tục (trước đây thoát cả server) | Đợt 500 đến 1000 client kết nối cùng lúc không bị rớt |
+| 3 | Ai mượn kết nối pool | Sơ đồ: dispatcher không chạm CSDL, mỗi transaction mượn một kết nối | Tuần 6: dispatcher mượn một kết nối cho mỗi request. Với `BOOK_TICKET`, `BOOK_TICKETS`, `PAY_BOOKING`, `CANCEL_BOOKING` (cờ `OWN_DB`), dispatcher chỉ mượn để kiểm tra vai trò rồi trả ngay; handler tự mượn sau khi lấy khóa | Chờ khóa mà đang giữ kết nối sẽ làm cạn pool 10 kết nối |
+| 4 | Khóa suất chiếu | Chỉ `SELECT id FROM showtimes WHERE id = ? FOR UPDATE` | Giữ nguyên `FOR UPDATE` và `UNIQUE(showtime_id, seat_id)`, **thêm** khóa trong tiến trình (256 khóa, `showtime_id % 256`, chờ tối đa 30 giây). Thứ tự: khóa, mượn kết nối, transaction, trả kết nối, mở khóa | 100 client cùng một suất chỉ dùng 1 kết nối, suất khác không bị `SERVER_BUSY`. Mô phỏng pool 10: khóa trước thì 0/100 thất bại; mượn kết nối trước thì có timeout |
+| 5 | `SERVER_BUSY` | Hết pool sau 2 giây | Vẫn 2 giây cho pool. Thêm hai nguồn: không lấy được khóa suất chiếu sau 30 giây, và server đã đủ client tối đa | Chờ khóa là xếp hàng trong server, không giữ kết nối |
+| 6 | Khóa trong `PAY_BOOKING` | Chỉ `BOOK_TICKETS` khóa suất | `PAY_BOOKING` cũng lấy khóa suất chiếu. `CANCEL_BOOKING` không lấy | Thanh toán và giữ ghế mới trên cùng suất không được xen kẽ |
+| 7 | Giá vé | Phần 3 không có cột giá; yêu cầu server tự tính `total_amount` | Thêm `showtimes.price DECIMAL(10,2) NOT NULL DEFAULT 80000 CHECK (price > 0)` trong `booking_v2.sql` và `db/upgrade_week7.sql`. `ADD_SHOWTIME` chưa nhận giá, dùng mặc định | Không có nguồn giá thì server không thể tự tính tiền |
+| 8 | Kiểm tra ghế khi giữ | Một câu `UNION ... IN (?, ?, ?)` | Mỗi ghế một câu `EXISTS(tickets UNION ALL booking_seats PENDING chưa hết hạn)`, tối đa 10 câu. Chèn `booking_seats` từng ghế bằng `INSERT ... SELECT` có kiểm tra ghế thuộc phòng của suất (lỗi `3037`) | Số ghế thay đổi 1 đến 10 mà prepared statement cần số tham số cố định |
+| 9 | Tính tiền và mã đơn | `total_amount` do server tính | `showtimes.price * số ghế` ngay trong `INSERT ... SELECT`; mã đơn lấy bằng `LAST_INSERT_ID()` | Không tin dữ liệu client; không đoán mã đơn bằng truy vấn khác |
+| 10 | Chi tiết `PAY_BOOKING` | Trừ ví `balance - ?` với số tiền truyền vào; trùng ghế dựa vào UNIQUE | Trừ ví bằng `UPDATE users JOIN bookings` đọc số tiền từ chính đơn. Kiểm tra trùng vé bằng một câu SELECT trước khi phát vé (UNIQUE vẫn là lớp cuối). Phản hồi `BOOKING\|id\|PAID\|total\|số_dư_sau` | Không phụ thuộc việc đọc mã lỗi MySQL sau khi đóng statement |
+| 11 | `SHOW_SEATS` | Trả 3 trạng thái | Trả **mọi** ghế: `SEAT\|id\|A-1\|AVAILABLE/HELD/BOOKED`. Mã `3020` không còn dùng; phòng không có ghế trả `3010` | Đổi giao thức so với tuần 6, đã sửa client Console và Qt (chỉ cho chọn ghế `AVAILABLE`) |
+| 12 | `BOOK_TICKET` (1 ghế) | Được thay bởi `BOOK_TICKETS` | Giữ lại, dùng cùng khóa và cùng quy tắc ghế trống | Để client tuần 6 vẫn chạy. Xóa ở tuần 8 khi client đã chuyển |
+| 13 | Luồng sweeper | Minh viết SQL, Cao Anh tạo luồng trong `main` | `sweeper_cancel_expired()` và `sweeper_start()` đều trong `sweeper.c`; `main` chỉ gọi `sweeper_start()`. Mỗi lượt (10 giây) mượn một kết nối pool rồi trả | Không giữ kết nối riêng khi ngủ. Ghế hết hạn vẫn coi là trống ngay, không chờ sweeper |
 
-1. **Khóa theo suất chiếu trong tiến trình (mới, kế hoạch chưa có).** Bảng 256 khóa, chỉ số `showtime_id % 256`, chờ tối đa 30 giây (`booking_lock.c`). Mục đích: một suất chiếu đông người không làm cạn pool.
-   Thứ tự bắt buộc: **khóa suất chiếu, rồi mượn kết nối, rồi transaction, rồi trả kết nối, rồi mở khóa.** Người chờ khóa không giữ kết nối nào, nên 100 client cùng đặt một suất chỉ dùng 1 kết nối và suất khác không bị `SERVER_BUSY`.
-   `SELECT ... FOR UPDATE` và `UNIQUE(showtime_id, seat_id)` vẫn giữ nguyên làm lớp bảo vệ khi có nhiều tiến trình.
-2. **Dispatcher có cờ `OWN_DB` (sửa `dispatch.c`).** Trước đây dispatcher mượn kết nối trước khi gọi handler, nên handler chờ khóa sẽ giữ kết nối (đúng lỗi starvation). Với `BOOK_TICKET`, `BOOK_TICKETS`, `PAY_BOOKING`, `CANCEL_BOOKING`, dispatcher chỉ mượn kết nối để kiểm tra vai trò, trả ngay, rồi handler tự mượn sau khi đã có khóa. Mọi lệnh khác chạy y như cũ. Với lệnh có `OWN_DB`, `session->db` là `NULL` khi vào handler.
-3. **`SERVER_BUSY` có hai nguồn.** Hết pool sau 2 giây (như kế hoạch), hoặc không lấy được khóa suất chiếu sau 30 giây (mới). Chờ khóa là xếp hàng trong server, không phải lỗi. Thời gian chờ khóa là hằng số `SHOWTIME_LOCK_TIMEOUT_SEC` có thể đổi.
-4. **`PAY_BOOKING` cũng lấy khóa suất chiếu** (kế hoạch không nói). Thiếu khóa này thì một lần thanh toán và một lần giữ ghế mới trên cùng suất có thể xen kẽ. `CANCEL_BOOKING` không cần khóa (một câu UPDATE có điều kiện, nhả ghế không thể gây đặt trùng).
-5. **Thêm cột `showtimes.price`** (mặc định 80.000, phải lớn hơn 0). Kế hoạch yêu cầu server tính tiền từ giá suất chiếu nhưng schema chưa có cột giá. Có trong `booking_v2.sql` và `db/upgrade_week7.sql` (chạy lại nhiều lần vẫn an toàn). Suất thêm bằng `ADD_SHOWTIME` nhận giá mặc định.
-6. **`SHOW_SEATS` đổi định dạng (đổi giao thức).** Trả mọi ghế kèm trạng thái thay vì chỉ ghế trống. Bản tuần 6 là `SEAT|id|A-1`, nay là `SEAT|id|A-1|STATE`. Mã `3020 NO_SEATS_AVAILABLE` không còn dùng.
-7. **Giữ lệnh `BOOK_TICKET` cũ** (một ghế, vé phát ngay, không qua ví) để client tuần 6 vẫn chạy. Nó dùng cùng khóa và cùng quy tắc ghế trống nên không thể lấy ghế đang bị giữ. Xóa dòng đăng ký trong `dispatch.c` khi client đã chuyển sang `BOOK_TICKETS`.
-8. **Mã kết quả mới:** `1210`, `1220`, `1230`, `3036 BOOKING_NOT_FOUND`, `3037 INVALID_SEAT_LIST`, `3038 BOOKING_NOT_PENDING`. Các mã `3031` đến `3035` đã có từ tuần 6 nay được phát thật.
-9. **Lấy `booking_id` bằng `LAST_INSERT_ID()`** và kiểm tra ghế đã bán trước khi phát vé trong `PAY_BOOKING`, để `SEAT_TAKEN` không phụ thuộc việc đọc `mysql_errno` sau khi đóng statement.
-10. **Sweeper mượn kết nối từ pool mỗi lượt** rồi trả, không giữ kết nối riêng. Kế hoạch chia Minh viết SQL, Cao Anh tạo luồng; ở đây `sweeper_start()` đã viết sẵn nên `server.c` chỉ thêm một dòng gọi.
-11. **Chưa làm (không thuộc việc Minh tuần 7):** hoàn tiền khi hủy vé đã mua, `VIEW_PAYMENTS`, nạp tiền ví, `PING/PONG`, giới hạn 120 client, giao diện Qt.
+### 1.2 Phần bổ sung ngoài kế hoạch
 
-## 3. Việc từng người cần điều chỉnh
+- **Mã kết quả mới:** `1210` BOOK_TICKETS_SUCCESS, `1220` PAY_BOOKING_SUCCESS, `1230` CANCEL_BOOKING_SUCCESS, `3036` BOOKING_NOT_FOUND, `3037` INVALID_SEAT_LIST, `3038` BOOKING_NOT_PENDING. Các mã `3031` đến `3035` đã có từ tuần 6, nay được phát thật.
+- **Test mới:** `tests/test_booking_lock.c`, `tests/test_client_limit.c` (không cần CSDL), `tests/test_week7_booking.py`, `tests/test_client_cap.py` (cần server).
+- **Tài liệu:** `docs/protocol.md` có các lệnh và mã mới; `.gitignore` thêm `*_out` (file nhị phân test); README ghi cách đặt giới hạn client.
+- **Nguyên tắc 1 (mục 1.1 của kế hoạch) "zero-malloc":** handler không tự `malloc`, nhưng hàm `stmt_select` cấp phát bảng kết quả và handler giải phóng bằng `free_stmt_rows`.
 
-### Cao Anh (mạng và điều phối, chủ `server.c`, `dispatch.c`)
-- Review `dispatch.c`: cờ `OWN_DB`, hàm `check_access()` tách khỏi `route()`. Kiểm tra mọi đường thoát đều gọi `db_pool_release`.
-- Review `server.c`: thêm `#include "headers/sweeper.h"` và một dòng `sweeper_start()` sau `initLogger()` (sau `db_pool_init`).
-- Script tải 100 client (tuần 8): mỗi tài khoản chỉ đăng nhập được một nơi, nên cần 100 tài khoản. Kết quả đúng của mỗi request cùng một ghế là `1210` (một người) hoặc `3032` (còn lại). **`3031` là lỗi.** Tổng thời gian của suất chiếu đông sẽ dài hơn vì xếp hàng; suất khác không chậm.
-- Timeout đọc của script và client phải lớn hơn thời gian xếp hàng (đặt từ 35 giây trở lên cho bài hot showtime).
-- Nếu thử `poll()` + thread pool ở tuần 9: `showtime_lock` chặn luồng worker khi chờ. Cần tính đến khi so sánh, hoặc chuyển sang hàng đợi theo suất chiếu.
-- Giới hạn 120 client: không liên quan đến khóa này, nhưng hãy cấu hình được và ghi số đo vào báo cáo.
+### 1.3 Việc kế hoạch giao cho tuần 7 mà chưa xong
 
-### Hưng (dữ liệu và bảo mật, chủ `db/`, `db_pool.c`)
-- Xác nhận tên cột `showtimes.price`, kiểu `DECIMAL(10,2)` và giá mặc định 80.000; chạy `upgrade_week7.sql` trên máy có dữ liệu cũ.
-- `db_pool_release()` **không tự ROLLBACK**. Quy tắc hiện tại: handler phải COMMIT hoặc ROLLBACK trước khi trả. Mọi nhánh lỗi trong `booking.c` và `payment.c` đã làm vậy; hãy rà lại (đúng việc "rà soát transaction" của bạn) hoặc thêm ROLLBACK an toàn vào `db_pool_release`.
-- `stmt_execute` trả `-1` cho mọi lỗi nên không phân biệt được trùng khóa và mất kết nối. Hiện chỉ `PAY_BOOKING` thử đọc `mysql_errno`. Nên có API trả mã lỗi MySQL.
-- `handle_view_tickets` và `handle_ticket_detail` vẫn dùng `select_rows` (ghép chuỗi); chuyển sang prepared statement để hoàn tất Lỗi 6.
-- Đặt `innodb_lock_wait_timeout` hợp lý. Pool dùng cờ `CLIENT_FOUND_ROWS` giống `connectDatabase`, nên số dòng bị ảnh hưởng nhất quán.
-- `db/booking.sql` (cách khởi tạo cơ bản) không có các bảng đơn, vé, ví; chỉ `booking_v2.sql` hoặc `upgrade_v2.sql` + `upgrade_week7.sql` đủ cho tuần 7.
+| Người | Việc còn lại | Ghi chú |
+|---|---|---|
+| Hưng | Prepared statements cho `handle_view_tickets`, `handle_ticket_detail` (`booking.c` còn dùng `select_rows`) | Lỗi 6 chưa hoàn tất |
+| Hưng | Bỏ nhánh so sánh mật khẩu thuần văn bản trong `queryUser.c` (2 chỗ) | Lỗi 7 chưa hoàn tất |
+| Hưng | Rà soát transaction | `db_pool_release()` không tự ROLLBACK; mọi nhánh lỗi phải ROLLBACK trước khi trả |
+| Cao Anh | Server trả lời `PING` | Qt đã gửi `PING` mỗi 60 giây, server đang trả `INVALID_REQUEST` nên Qt tự tắt keepalive |
+| Trang | Console: chọn nhiều ghế, thanh toán ví, hủy đơn; bắt đầu sơ đồ ghế Qt | Xem mục 3 |
+| Cả nhóm | Chạy test trên CSDL thật | Các transaction mới chưa chạy trên MySQL thật; làm theo mục 2 |
 
-### Trang (client, Qt, tài liệu, kiểm thử)
-- **`SHOW_SEATS`** nay trả cả ghế `HELD` và `BOOKED`. Console (`client/headers/function.c`, vòng lặp đọc `SEAT|`) hiện in tất cả ghế; phải lọc chỉ cho chọn `AVAILABLE`. Qt: tô màu theo trạng thái (trống, đang giữ, đã bán).
-- **Đặt nhiều ghế:** gửi `BOOK_TICKETS` với `showtime_id` và danh sách `12,13,14`. Phản hồi `BOOKING|booking_id|PENDING|total|expires_at|seats`. Sau đó cho người dùng chọn `PAY_BOOKING` hoặc `CANCEL_BOOKING` bằng `booking_id` đó. Đồng hồ đếm ngược 10 phút tính từ lúc nhận phản hồi (không dùng múi giờ của `expires_at`).
-- **Xử lý mã mới** trong `client_qt/responsecodes.h` và console: `1210`, `1220`, `1230`, `3031` (thử lại), `3032` (ghế vừa bị người khác lấy, tải lại sơ đồ ghế), `3033`, `3034` (đơn hết hạn), `3035` (không đủ số dư), `3036`, `3037`, `3038`.
-- Số dư sau thanh toán nằm trong phản hồi `PAY_BOOKING` (trường cuối). Chưa có lệnh xem số dư riêng; làm cùng Minh ở tuần 8.
-- `tests/test_week6.py`: đã sửa dòng kỳ vọng `SHOW_SEATS` thành `SEAT|1|A-1|AVAILABLE` và chạy thêm `upgrade_week7.sql`. `tests/regression_test.py` chưa kiểm tra định dạng ghế nên không đổi.
-- `docs/protocol.md` đã cập nhật (các lệnh mới, mã mới, mục Open Issues); hãy đọc lại. Báo cáo 2 vẫn cần sửa: mục 2.2 (mỗi luồng một kết nối thay bằng pool mượn theo transaction), mục 2.3 (không còn END), và phần thanh toán (ví nội bộ, không phải VNPAY).
-- `BOOK_TICKET` cũ vẫn dùng được trong lúc chuyển đổi.
+Chưa làm và chưa nằm trong kế hoạch tuần 7 (để quyết định ở tuần 8): chỉ mục `(status, expires_at)` cho sweeper, giới hạn số đơn `PENDING` mỗi người, chặn đặt suất đã chiếu, phân biệt "không tìm thấy" với lỗi CSDL trong `PAY_BOOKING`.
 
-## 4. Cách chạy và kiểm tra
+## 2. Cách chạy các file test
 
+Điều kiện: Linux (đã thử Ubuntu), `gcc`, `make`, `libmysqlclient-dev`, OpenSSL dev, MySQL hoặc MariaDB đang chạy với tài khoản trong `db/connect.h` (`root` / `123456`, CSDL `booking`). File nhị phân test kết thúc bằng `_out` và đã được `.gitignore`.
+
+**Cài lại CSDL từ đầu** (xóa sạch dữ liệu cũ, dùng trước mỗi lần chạy test ghi dữ liệu):
 ```bash
-mysql -u root -p booking < db/upgrade_week7.sql     # chỉ cần nếu DB đã có từ trước (booking_v2.sql đã có cột price)
-make clean && make all
-make test_booking_lock && ./test_booking_lock_out   # không cần CSDL
-./server_out 8080
-python3 tests/test_week7_booking.py --port 8080 --showtime 1 --other-showtime 4
-python3 tests/test_week6.py                         # cần MariaDB cục bộ
+mysql -u root -p < db/booking_v2.sql
 ```
+CSDL đã có từ trước và muốn giữ dữ liệu: `mysql -u root -p booking < db/upgrade_v2.sql` rồi `mysql -u root -p booking < db/upgrade_week7.sql`.
 
-Đã kiểm tra: biên dịch từng tệp với `-Wall -Wextra` (dùng header MySQL giả để kiểm tra kiểu), `test_booking_lock` chạy sạch với ASan/UBSan, `test_week7_booking.py` qua `py_compile`, patch áp dụng sạch lên `MovieGo.zip`.
-**Chưa chạy được** vì không có MySQL trong môi trường làm việc: các transaction thật, `test_week7_booking.py`, `test_week6.py`, và liên kết (link) cả server. Hãy chạy các bước trên máy nhóm trước khi merge.
-`test_booking_lock` mô phỏng pool 10 kết nối: khóa trước thì 100 client cùng suất không ai thất bại và suất khác không bị chặn (hot showtime dùng tối đa 1 kết nối); đặt kết nối trước thì xảy ra timeout, đó chính là lỗi mà thứ tự mới loại bỏ.
+### 2.1 Test không cần CSDL và không cần server
+| Lệnh | Kiểm tra gì | Kết quả đúng |
+|---|---|---|
+| `make test_booking_lock && ./test_booking_lock_out` | Bộ đọc danh sách ghế, khóa suất chiếu loại trừ lẫn nhau, mô phỏng pool 10 kết nối với 100 client trên một suất và 30 client trên suất khác | `ALL BOOKING LOCK TESTS PASSED`. Dòng mô phỏng: khóa trước thì thất bại 0/100 và 0/30; mượn kết nối trước thì có timeout |
+| `make test_client_limit && ./test_client_limit_out` | Trần client dưới 5000 luồng tranh nhau (đúng 1000 vào), cap `0` = không giới hạn, client vượt trần nhận `3031` và đóng sạch | `ALL CLIENT LIMIT TESTS PASSED` |
+| `make test_security && ./test_security_out` | Băm mật khẩu PBKDF2 và salt | Chạy hết, không assert nào lỗi |
 
-## 5. Ghi chú cho pull request
+### 2.2 Test cần MySQL đang chạy (chưa cần server)
+| Lệnh | Ghi chú |
+|---|---|
+| `make test_c_modules && ./test_c_modules_out` | Prepared statements và bảo mật. Kết nối `127.0.0.1`, `root`, `123456`, CSDL `booking` |
+| `make test_db_pool && ./test_db_pool_out` | Pool kết nối với 12 luồng |
+| `make tests` | Build tất cả test C ở trên (không tự chạy) |
 
-- Thứ tự khóa (người review kiểm tra): khóa suất chiếu, mượn kết nối, transaction, trả kết nối, mở khóa. Không chờ khóa suất chiếu khi đang giữ kết nối, không lấy hai khóa cùng lúc.
-- Khóa chỉ có tác dụng trong một tiến trình server; tính đúng đắn giữa nhiều tiến trình vẫn dựa vào `FOR UPDATE` và ràng buộc UNIQUE.
-## 6. Kế hoạch tuần 7 – 9
+### 2.3 Test tự dựng môi trường riêng
+```bash
+python3 tests/test_week6.py
+```
+Tự biên dịch, tự khởi động một MariaDB tạm (cần `mariadb-install-db`, `mariadbd`) và server, nên **không đụng vào CSDL thật**. Dùng để kiểm tra hồi quy luồng tuần 6 (gồm `BOOK_TICKET` cũ và `SHOW_SEATS` 3 trạng thái) mỗi lần merge. Các lệnh `BOOK_TICKETS`, `PAY_BOOKING`, `CANCEL_BOOKING` được kiểm tra ở mục 2.4.
 
-### Tuần 7 (đến 29/11): việc còn lại
+### 2.4 Test cần server đang chạy trên CSDL thật
+Mở hai terminal.
+```bash
+# Terminal 1: server (cap mặc định 1000 client)
+make clean && make all
+./server_out 8080
+```
+```bash
+# Terminal 2
+python3 tests/regression_test.py --port 8080          # chỉ đọc, không đổi dữ liệu
 
-**Mốc nghiệm thu:** Console chọn 3 ghế, thanh toán trừ ví, sinh 3 vé. Hai client tranh cùng một ghế thì bên sau nhận `SEAT_TAKEN`.
+python3 tests/test_week7_booking.py --port 8080 --showtime 1 --other-showtime 4
+```
+`test_week7_booking.py` **ghi dữ liệu** (đặt ghế, thanh toán, đăng ký tài khoản `w7load...`), nên cài lại CSDL (`booking_v2.sql`) trước mỗi lần chạy lại. Nội dung kiểm tra:
+- đủ 3 trạng thái ghế; danh sách ghế sai bị từ chối `3037`; ghế của phòng khác bị `3037`; suất không tồn tại `3019`;
+- giữ 2 ghế (`1210`), cả đơn bị từ chối khi có một ghế đã giữ (`3032`), hủy (`1230`), hủy lần hai (`3038`), thanh toán đơn đã hủy (`3034`);
+- thanh toán thành công (`1220`), thanh toán lần hai (`3033`, không trừ tiền lần nữa), `BOOK_TICKET` cũ không lấy được ghế đã bán;
+- phần chính: `--clients` client (mặc định **500**) tranh **một ghế** cùng lúc cộng 20 client đặt ghế khác ở suất khác. Kết quả đúng: **đúng 1 người `1210`, còn lại `3032`, không có `3031`**, suất khác không bị chặn.
 
-- **Minh: xong.** Còn lại: sửa theo góp ý review, ghi kết quả chạy `test_week7_booking.py` vào PR.
+Tùy chọn: `--clients N` (N cộng 20 phải không vượt trần server), `--server-cap` (mặc định 1000, dùng để báo lỗi sớm), `--timeout`. Mỗi tài khoản chỉ đăng nhập được một nơi nên script tự đăng ký `N + 20` tài khoản `w7load000...`. Nếu số liệu cuối chạm 30 giây chờ khóa, tăng `SHOWTIME_LOCK_TIMEOUT_SEC` trong `server/headers/booking_lock.h`.
+
+### 2.5 Test giới hạn client
+```bash
+./server_out 8080 5                                    # Terminal 1: trần nhỏ để dễ thấy
+python3 tests/test_client_cap.py --port 8080 --cap 5   # Terminal 2: không đổi dữ liệu
+```
+Kết quả đúng: 5 client đầu được phục vụ, client thứ 6 trở đi nhận `3031` rồi bị đóng, đóng bớt 2 client thì kết nối mới được nhận lại. Sau đó khởi động lại server bằng `./server_out 8080`.
+
+## 3. Kế hoạch tuần 7 – 9
+
+Quy tắc nhóm giữ nguyên: không push thẳng `main`, mỗi PR có ít nhất một người review trong 24 giờ, họp nhanh vào thứ Tư và Chủ nhật. Việc của Minh ở tuần 7 đã xong, nên không còn việc nào giao cho Minh trong tuần 7. Việc của Trang được giữ nhẹ nhất mỗi tuần.
+
+### Tuần 7 (đến 29/11): phần còn lại
+
+**Mốc nghiệm thu:** Console chọn 3 ghế, thanh toán trừ ví, sinh 3 vé; hai client tranh cùng một ghế thì bên sau nhận `SEAT_TAKEN`. Việc nào không kịp thì chuyển sang đầu tuần 8 và báo trong buổi họp Chủ nhật.
+
+- **Minh:** không có việc mới. Chỉ review PR theo quy tắc 24 giờ.
 - **Cao Anh**
-  - Review `dispatch.c` (cờ `OWN_DB`) và `server.c` (`sweeper_start()`).
-  - Giới hạn trần 120 client online, cấu hình được.
-  - Nhận `PING`, trả `PONG`.
+  - Review `dispatch.c` (cờ `OWN_DB`), `server.c` (`sweeper_start()`, giới hạn client) và `week7_client_cap.patch`.
+  - Thêm lệnh `PING` vào `command_table` (mọi vai trò đã đăng nhập), trả một mã thành công, đề xuất `1300`, ghi vào `lib/resultCodes.h` và `docs/protocol.md`. Qt đã có sẵn `QTimer` gửi `PING`.
 - **Hưng**
   - Xác nhận cột `showtimes.price` và chạy `upgrade_week7.sql`.
-  - Chuyển `view_tickets` và `ticket_detail` sang prepared statement (hoàn tất Lỗi 6).
-  - Hoàn tất PBKDF2: bỏ cách đọc mật khẩu thuần văn bản còn sót.
-  - Rà soát mọi transaction: nhánh lỗi nào cũng ROLLBACK trước khi trả kết nối.
-- **Trang**
-  - Console: chỉ cho chọn ghế `AVAILABLE`, chọn 1 đến 10 ghế, `BOOK_TICKETS` rồi `PAY_BOOKING` hoặc `CANCEL_BOOKING`, xử lý mã mới.
-  - Bắt đầu sơ đồ ghế Qt và `QTimer` gửi `PING` mỗi 60 giây.
-  - Đọc lại `protocol.md`.
+  - Chuyển `handle_view_tickets`, `handle_ticket_detail` sang prepared statement; bỏ so sánh mật khẩu thuần văn bản trong `queryUser.c`.
+  - Rà soát mọi transaction: nhánh lỗi nào cũng ROLLBACK trước khi trả kết nối; quyết định có thêm ROLLBACK an toàn vào `db_pool_release()` hay không.
+  - Chạy mục 2.4 trên máy nhóm và báo kết quả vào PR.
+- **Trang (nhẹ nhất)**
+  - Console: dùng `BOOK_TICKETS` (nhập `12,13,14`), sau đó hỏi thanh toán hoặc hủy theo `booking_id`; hiển thị mã lỗi mới.
+  - Đọc lại `docs/protocol.md` và báo lỗi sai.
 
----
+### Tuần 8 (30/11 – 06/12): hoàn thiện Qt và kiểm thử tải
 
-### Tuần 8 (30/11 đến 06/12): hoàn thiện Qt và kiểm thử tải
-
-**Mốc 06/12:** demo giữa kỳ đủ 3 vai trò trên Console và Qt; bài kiểm thử 100 client đạt 100%.
+**Mốc 06/12:** demo giữa kỳ đủ 3 vai trò trên Console và Qt; bài kiểm thử nhiều client đạt 100%.
 
 - **Minh**
-  - `VIEW_PAYMENTS`: xem lịch sử giao dịch ví.
-  - Hủy vé đã mua: đổi đơn sang `CANCELLED`, xóa dòng trong `tickets`, hoàn tiền vào ví, ghi `REFUND` (chỉ khi còn từ 2 giờ trước giờ chiếu).
-  - Lệnh Admin cộng tiền giả lập vào ví (để thử tải và demo).
-  - Lệnh xem số dư (đang thiếu).
-  - Xóa `BOOK_TICKET` cũ khi client đã chuyển sang `BOOK_TICKETS`.
+  - `VIEW_PAYMENTS` (lịch sử giao dịch ví) và lệnh xem số dư.
+  - Hủy vé đã mua (mục 3.1.C của kế hoạch): đổi đơn sang `CANCELLED`, xóa dòng trong `tickets`, hoàn tiền vào ví và ghi `REFUND`, chỉ khi còn từ 2 giờ trước giờ chiếu.
+  - Lệnh Admin cộng tiền giả lập vào ví (`TOPUP`).
+  - Xóa `BOOK_TICKET` cũ khi Console và Qt đã chuyển sang `BOOK_TICKETS`.
+  - Quyết định cùng nhóm: chặn đặt suất đã chiếu, giới hạn số đơn `PENDING` mỗi người, chỉ mục `(status, expires_at)`.
 - **Cao Anh**
-  - Script Python 100 client chạy đồng thời: đăng nhập, duyệt phim, xem ghế, đặt, trả tiền.
-  - Cần ít nhất 100 tài khoản. Kết quả đúng là `1210` hoặc `3032`; `3031` là lỗi.
-  - Kiểm tra không deadlock, không ghế bị bán trùng, pool 10 kết nối không nghẽn.
-  - Đặt timeout client từ 35 giây trở lên.
+  - Biến `test_week7_booking.py` thành script tải đầy đủ: đăng nhập, duyệt phim, xem ghế, đặt, trả tiền, với 500 rồi 1000 client (không vượt trần).
+  - Kiểm tra không `3031` ở suất đông, không vé trùng (`SELECT showtime_id, seat_id, COUNT(*) FROM tickets GROUP BY 1,2 HAVING COUNT(*) > 1` phải rỗng), pool không nghẽn.
+  - Đo và ghi số liệu cho báo cáo: thời gian hoàn thành, số fd, bộ nhớ trên mỗi luồng; thử 1100 client với trần 1000 để thấy `3031`.
 - **Hưng**
-  - Rà soát ràng buộc Manager và Admin (xung đột lịch chiếu, không cho xóa user đang có vé).
+  - Rà soát ràng buộc Manager/Admin (xung đột lịch chiếu, không cho xóa user đang có vé).
   - Thử tấn công nội bộ: SQL injection, tài khoản thường gọi lệnh Admin.
-  - Kiểm tra pool tự phục hồi khi ngắt kết nối MySQL.
-  - Đặt `innodb_lock_wait_timeout` hợp lý.
-- **Trang**
-  - Qt hoàn thiện sơ đồ ghế 4 màu: trắng (trống), vàng (đang giữ), đỏ (đã bán), xanh (đang chọn).
-  - Màn hình thanh toán có đồng hồ đếm ngược 10:00 và số dư ví.
-  - Lịch sử vé đã mua và nút hủy vé.
-  - Màn hình nạp và rút ví.
+  - Kiểm tra pool tự phục hồi khi ngắt kết nối MySQL; đặt `innodb_lock_wait_timeout`.
+  - Qt: màn hình lịch sử vé đã mua kèm nút Hủy vé (dùng lệnh của Minh).
+- **Trang (nhẹ nhất)**
+  - Qt: sơ đồ ghế 4 màu (trắng trống, vàng đang giữ, đỏ đã bán, xanh đang chọn), đồng hồ đếm ngược 10:00 sau khi giữ ghế, hiển thị số dư ví.
+  - Chụp ảnh màn hình mốc để báo cáo thấy giao diện thay đổi theo tuần.
 
----
+### Tuần 9 (07/12 – 13/12): đóng băng mã nguồn
 
-### Tuần 9 (07/12 đến 13/12): đóng băng mã nguồn
+**Mốc 13/12:** đóng băng mã nguồn, gắn tag `v1.0`.
 
-**Mốc 13/12:** code freeze, gắn tag `v1.0`.
-
-- **Cả nhóm:** sửa lỗi phát hiện ở tuần 8, kiểm thử hồi quy sạch.
+- **Cả nhóm:** sửa các lỗi phát hiện ở tuần 8, chạy lại toàn bộ test ở mục 2.
 - **Minh**
-  - Dọn mã nguồn, chú thích chuẩn các hàm đặt vé, thanh toán, hủy vé.
-  - Cùng Hưng viết báo cáo kỹ thuật và slide bảo vệ.
+  - Dọn mã nguồn, comment chuẩn cho các hàm đặt vé, thanh toán, hủy vé.
+  - Viết phần giao dịch và khóa của báo cáo kỹ thuật, sửa Báo cáo 2: mục 2.2 (pool thay cho mỗi luồng một kết nối) và mục 2.3 (không còn `END`).
 - **Cao Anh**
-  - Tùy chọn: so sánh `poll()` + thread pool với mô hình đa luồng để lấy số liệu cho báo cáo.
-  - Ghi số đo giới hạn 120 client và kết quả 100 client.
+  - Tùy chọn: so sánh `poll()` + thread pool với mô hình mỗi client một luồng để lấy số liệu.
+  - Viết phần mạng của báo cáo: vì sao trần client là 1000, số đo, trả lời "vì sao không một luồng".
 - **Hưng**
-  - Cài đặt sạch từ đầu (clean install) trên máy ảo Ubuntu theo `README.md`.
-  - Cùng Minh viết báo cáo kỹ thuật.
-- **Trang**
-  - Soạn kịch bản demo từng bước, quay sẵn video dự phòng.
-  - Sửa Báo cáo 2: mục 2.2 (pool thay cho mỗi luồng một kết nối), mục 2.3 (không còn `END`), phần thanh toán (ví nội bộ, không phải VNPAY).
+  - Cài đặt sạch trên máy ảo Ubuntu theo `README.md`.
+  - Viết phần CSDL và bảo mật của báo cáo; chốt phần thanh toán là ví nội bộ (không phải VNPAY) trong báo cáo.
+- **Trang (nhẹ nhất)**
+  - Soạn kịch bản demo từng bước và quay sẵn video dự phòng.

@@ -4,9 +4,6 @@
 #include <stdbool.h>
 #include <mysql/mysql.h>
 
-/* Hash accounts from the old schema before accepting any login requests. */
-int user_migrate_legacy_passwords(MYSQL *db);
-
 /**
  * @brief Xác thực đăng nhập của người dùng qua MySQL Prepared Statements
  * @param db Kết nối CSDL

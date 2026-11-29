@@ -48,10 +48,8 @@ int main(int argc, char **argv) {
     while (1) {
         viewWelcome();
         printf("Choice: ");
-        int read_choice = scanf("%d", &choice);
-        if (read_choice == EOF) break;
+        scanf("%d", &choice);
         clearKeyboardBuffer();
-        if (read_choice != 1) choice = 0;
 
         switch (choice) {
             case 1: {

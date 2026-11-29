@@ -14,7 +14,6 @@ Phạm vi hiện tại: server TCP đa luồng, giao thức văn bản riêng v�
 | `BOOK_TICKETS` | Giữ 1-10 ghế trong 10 phút | 1210 / 3032, 3037 |
 | `PAY_BOOKING` | Thanh toán bằng ví nội bộ | 1220 / 3033, 3034, 3035 |
 | `CANCEL_BOOKING` | Hủy đơn chưa thanh toán | 1230 / 3036, 3038 |
-| `PING` | Kiểm tra kết nối TCP | 1240 (PONG) |
 
 Một tài khoản chỉ đăng nhập được ở một nơi. Khi client ngắt kết nối đột ngột, server tự đăng xuất tài khoản đó.
 
@@ -45,16 +44,12 @@ mysql -u root -p booking < db/upgrade_week7.sql   # thêm showtimes.price (tuầ
 
 Thông tin kết nối CSDL nằm trong `db/connect.h`.
 
-Khi khởi động, server chuyển mật khẩu cũ của tài khoản chưa có salt sang PBKDF2. Người dùng tiếp tục dùng mật khẩu hiện tại.
-
-Server nhận tối đa 120 kết nối TCP đồng thời theo mặc định. Có thể cấu hình khi chạy, ví dụ `MOVIEGO_MAX_CLIENTS=60 ./server_out 8080`.
-
 ## Biên dịch và chạy
 
 ```bash
 make clean
 make all
-./server_out 8080
+./server_out 8080                 # tối đa 1000 client cùng lúc (mặc định); đổi: ./server_out 8080 <số>, 0 = không giới hạn
 ./client_out 127.0.0.1 8080
 ```
 

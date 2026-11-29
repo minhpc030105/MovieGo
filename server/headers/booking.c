@@ -200,41 +200,40 @@ int handle_book_ticket(Session *session, const char *payload, char *resp_buf, si
 
 int handle_view_tickets(Session *session, const char *payload, char *resp_buf, size_t buf_size) {
     if (*payload) return INVALID_REQUEST;
-    StmtRows *rows = stmt_select(session->db,
+    MYSQL_RES *rows = select_rows(session->db,
         "SELECT t.id,f.title,c.name,r.name,CONCAT(s.row_name,'-',s.seat_number),st.start_time,t.booked_at "
         "FROM tickets t JOIN showtimes st ON t.showtime_id=st.id JOIN films f ON st.film_id=f.id "
         "JOIN rooms r ON st.room_id=r.id JOIN cinemas c ON r.cinema_id=c.id JOIN seats s ON t.seat_id=s.id "
-        "WHERE t.user_id=? ORDER BY st.start_time DESC", "u", session->user_id);
+        "WHERE t.user_id=%llu ORDER BY st.start_time DESC", session->user_id);
     if (!rows) return FAILED_RETRIEVE;
-    if (!rows->count) {
-        free_stmt_rows(rows);
+    if (!mysql_num_rows(rows)) {
+        mysql_free_result(rows);
         return NO_TICKETS;
     }
     ResponseBody body = {resp_buf, buf_size, 0};
     const char *format = "%-5s | %-20s | %-20s | %-10s | %-5s | %-20s | %-20s";
     bool ok = append_line(&body, format, "ID", "Film", "Cinema", "Room", "Seat", "Start Time", "Booked At");
-    for (int i = 0; ok && i < rows->count; i++) {
-        char **row = rows->data[i];
+    MYSQL_ROW row;
+    while (ok && (row = mysql_fetch_row(rows)))
         ok = append_line(&body, format, row[0], row[1], row[2], row[3], row[4], row[5], row[6]);
-    }
-    if (ok) ok = append_line(&body, "You has total: %d ticket(s)", rows->count);
-    free_stmt_rows(rows);
+    if (ok) ok = append_line(&body, "You has total: %llu ticket(s)", (unsigned long long)mysql_num_rows(rows));
+    mysql_free_result(rows);
     return ok ? VIEW_CHAIR_SUCCESS : RESPONSE_TOO_LARGE;
 }
 
 int handle_ticket_detail(Session *session, const char *payload, char *resp_buf, size_t buf_size) {
     Fields fields;
     if (!read_fields(payload, "i", &fields)) return INVALID_REQUEST;
-    StmtRows *rows = stmt_select(session->db,
+    MYSQL_RES *rows = select_rows(session->db,
         "SELECT u.name,u.username,f.title,c.name,c.address,r.name,r.total_seats,CONCAT(s.row_name,s.seat_number),"
         "st.start_time,st.end_time,t.booked_at FROM tickets t JOIN users u ON t.user_id=u.id "
         "JOIN showtimes st ON t.showtime_id=st.id JOIN films f ON st.film_id=f.id JOIN rooms r ON st.room_id=r.id "
-        "JOIN cinemas c ON r.cinema_id=c.id JOIN seats s ON t.seat_id=s.id WHERE t.id=? AND t.user_id=?",
-        "uu", strtoull(fields.value[0], NULL, 10), session->user_id);
+        "JOIN cinemas c ON r.cinema_id=c.id JOIN seats s ON t.seat_id=s.id WHERE t.id=%s AND t.user_id=%llu",
+        fields.value[0], session->user_id);
     if (!rows) return VIEW_CHAIR_FAIL;
+    MYSQL_ROW row = mysql_fetch_row(rows);
     int code = TICKET_NOT_FOUND;
-    if (rows->count) {
-        char **row = rows->data[0];
+    if (row) {
         ResponseBody body = {resp_buf, buf_size, 0};
         bool ok = append_line(&body, "=== TICKET DETAIL ===")
             && append_line(&body, "Customer: %s (%s)", row[0], row[1])
@@ -245,6 +244,6 @@ int handle_ticket_detail(Session *session, const char *payload, char *resp_buf, 
             && append_line(&body, "Booked at: %s", row[10]);
         code = ok ? VIEW_CHAIR_SUCCESS : RESPONSE_TOO_LARGE;
     }
-    free_stmt_rows(rows);
+    mysql_free_result(rows);
     return code;
 }

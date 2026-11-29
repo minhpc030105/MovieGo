@@ -1,12 +1,13 @@
 """Week 7 live test: multi-seat hold, wallet payment, cancel, and the hot-showtime scenario.
 
 Needs a RUNNING server and the v2 database (booking_v2.sql, or upgrade_v2.sql + upgrade_week7.sql):
-    ./server_out 8080
+    ./server_out 8080            # default cap 1000 clients; ./server_out 8080 <max> to change
     python3 tests/test_week7_booking.py --port 8080 --showtime 1 --other-showtime 4
 
-The server allows one login per account, so the 100-client part registers
-w7load000..w7load119 (100 hot + 20 side accounts) (password 'pw') on first run and reuses them afterwards.
-Every client must end with a result code: 1210 (held) or 3032 (seat taken). 3031 (SERVER_BUSY)
+The server allows one login per account, so the many-client part registers
+w7load000.. (--clients hot + 20 side accounts, default 500+20) (password 'pw') on first run and reuses them afterwards.
+With --clients 500 the queue is 500 serialized requests; each loser costs a few ms, far below the
+30 s lock wait (SHOWTIME_LOCK_TIMEOUT_SEC). Every client must end with a result code: 1210 (held) or 3032 (seat taken). 3031 (SERVER_BUSY)
 on the hot showtime or on the other showtime FAILS the test: that is the starvation bug.
 The test uses the seats in --seats (default 91..99 of the showtime room) and leaves bookings
 PENDING; run it on a test database, they expire after 10 minutes or can be cancelled.
@@ -84,7 +85,10 @@ def main():
     ap.add_argument("--other-showtime", type=int, default=4, help="a different showtime that must never be slowed")
     ap.add_argument("--user", default="user")
     ap.add_argument("--password", default="123456")
-    ap.add_argument("--clients", type=int, default=100)
+    ap.add_argument("--clients", type=int, default=500,
+                    help="clients fighting for ONE seat (plus 20 side clients); must fit under the server cap")
+    ap.add_argument("--server-cap", type=int, default=1000,
+                    help="max_clients the server was started with (0 = no cap); used only to fail early")
     args = ap.parse_args()
 
     def connect():
@@ -146,6 +150,9 @@ def main():
 
     # ---- the hot showtime: N clients, ONE seat, plus a client on another showtime -----------------
     n = args.clients
+    if args.server_cap and n + 20 + 1 > args.server_cap:
+        raise SystemExit(f"--clients {n} + 20 side clients exceeds the server cap {args.server_cap}: "
+                         f"start the server with a larger cap or use fewer clients")
     SIDE = 20                                            # extra accounts for the other showtime
     names = [f"w7load{i:03d}" for i in range(n + SIDE)]
     for name in names:                                   # idempotent: 2021 means it already exists

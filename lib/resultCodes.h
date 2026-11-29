@@ -121,4 +121,3 @@
 #define BOOK_TICKETS_SUCCESS      1210
 #define PAY_BOOKING_SUCCESS       1220
 #define CANCEL_BOOKING_SUCCESS    1230
-#define PONG                      1240
