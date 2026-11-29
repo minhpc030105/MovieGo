@@ -224,11 +224,13 @@ void handleBookTicket(int sockfd) {
 
                 for (char *row_text; (row_text = next_response_line(&reply)) != NULL;) {
                     if (strncmp(row_text, "SEAT|", 5) == 0) {
-                        seat_available = 1;
                         char *context = NULL;
                         char *seat_id = strtok_r(row_text + 5, "|", &context);
                         char *seat_name = strtok_r(NULL, "|", &context);
-                        if (seat_id && seat_name) {
+                        char *seat_state = strtok_r(NULL, "|", &context);
+                        /* SEAT|id|A-1|STATE: only AVAILABLE seats can be chosen (HELD/BOOKED are skipped) */
+                        if (seat_id && seat_name && seat_state && strcmp(seat_state, "AVAILABLE") == 0) {
+                            seat_available = 1;
                             printf("ID: %-4s  Seat: %s\n", seat_id, seat_name);
                         }
                     }

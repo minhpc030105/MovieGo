@@ -269,7 +269,8 @@ void BookTicketDialog::loadSeats(const QString &showtimeId)
         QString msg = QString::fromUtf8(row_text);
         QStringList parts = msg.split("|");
         bool validId = false;
-        if (parts.size() != 3 || parts[0] != "SEAT") {
+        // SEAT|id|A-1|STATE (STATE is AVAILABLE, HELD or BOOKED since week 7)
+        if (parts.size() != 4 || parts[0] != "SEAT") {
             malformedSeat = true;
             continue;
         }
@@ -287,6 +288,9 @@ void BookTicketDialog::loadSeats(const QString &showtimeId)
         if (row < 0 || !validColumn || column < 1 || column > 10 ||
             !seatButtons.contains(seatLabel)) {
             continue;
+        }
+        if (parts[3].trimmed() != "AVAILABLE") {
+            continue;   // HELD / BOOKED seats stay disabled
         }
 
         QPushButton *button = seatButtons.value(seatLabel);
