@@ -34,7 +34,7 @@ private:
     void loadSeats(const QString &showtimeId);
     void resetSeatGrid();
     void updateSelectedSeatsLabel();
-    void toggleSeatSelection(const QString &seatLabel);
+    void toggleSeatSelection(const QString &seatId);
     
     int sockfd;
     

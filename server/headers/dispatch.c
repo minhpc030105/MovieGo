@@ -81,6 +81,9 @@ static int check_access(Session *session, unsigned roles, Handler *handler) {
 }
 
 static int route(Session *session, char *name, const char *payload, char *body, size_t size) {
+    if (strcmp(name, "PING") == 0)
+        return *payload ? INVALID_REQUEST : PONG;
+
     for (size_t i = 0; i < sizeof(command_table) / sizeof(command_table[0]); i++) {
         if (strcmp(name, command_table[i].name) != 0) continue;
         unsigned flags = command_table[i].roles;

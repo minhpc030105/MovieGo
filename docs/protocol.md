@@ -219,6 +219,12 @@ Dòng chi tiết phim dùng chung mẫu `ID: id | Title: title | Category: categ
 - **Error response** 3036 không có đơn hoặc không phải của người gọi, 3038 đơn đã thanh toán hoặc đã hủy (hoàn tiền vé đã mua là việc của tuần 8), 3031 server bận, 3022 lỗi CSDL.
 - **Example** `CANCEL_BOOKING\r\n5`.
 
+### PING
+
+- Request `PING`, không có tham số. Server trả mã `1240` (PONG) dù client đã đăng nhập hay chưa.
+- Server xử lý keepalive trực tiếp trên socket, không mượn kết nối MySQL.
+- Khi đã đủ số kết nối TCP đồng thời, server gửi một frame `3031` cho kết nối mới rồi đóng socket. Client cần mở kết nối mới để thử lại. Mặc định giới hạn là 120, có thể đổi bằng biến môi trường `MOVIEGO_MAX_CLIENTS`.
+
 ### BOOK_TICKET (cũ, giữ tạm)
 
 - **Request** `BOOK_TICKET` theo sau bởi các tham số bên dưới theo thứ tự.
@@ -392,6 +398,7 @@ Tên mã từ `lib/resultCodes.h`. Cột **Used by** dựa trên dispatcher và 
 | 1210 | `BOOK_TICKETS_SUCCESS` | BOOK_TICKETS |
 | 1220 | `PAY_BOOKING_SUCCESS` | PAY_BOOKING |
 | 1230 | `CANCEL_BOOKING_SUCCESS` | CANCEL_BOOKING |
+| 1240 | `PONG` | PING |
 | 2200 | `BOOK_TICKET_FAIL` | BOOK_TICKET |
 | 3021 | `INVALID_FILM_ID` | ADD_SHOWTIME |
 | 3022 | `DB_QUERY_ERROR` | LOGIN, SHOW_ROOMS_BY_CINEMA, ADD_SHOWTIME, refresh_role |
@@ -411,7 +418,7 @@ Tên mã từ `lib/resultCodes.h`. Cột **Used by** dựa trên dispatcher và 
 | 3028 | `AUTH_REQUIRED` | Dispatcher / refresh_role |
 | 3029 | `PERMISSION_DENIED` | Dispatcher |
 | 3030 | `RESPONSE_TOO_LARGE` | Handlers tạo danh sách hoặc chi tiết |
-| 3031 | `SERVER_BUSY` | Không mượn được kết nối CSDL (pool 10 kết nối, chờ 2 giây), hoặc BOOK_TICKET/BOOK_TICKETS/PAY_BOOKING không lấy được khóa suất chiếu sau 30 giây. Chờ khóa suất chiếu không chiếm kết nối. Client có thể gửi lại trên cùng socket. |
+| 3031 | `SERVER_BUSY` | Hết chỗ kết nối TCP (server đóng socket mới), hết kết nối trong pool MySQL sau 2 giây hoặc không lấy được khóa suất chiếu sau 30 giây. Client có thể thử lại trên cùng socket nếu vẫn còn kết nối. |
 | 3032 | `SEAT_TAKEN` | BOOK_TICKETS, PAY_BOOKING |
 | 3033 | `PAY_ALREADY_DONE` | PAY_BOOKING |
 | 3034 | `BOOKING_EXPIRED` | PAY_BOOKING |
@@ -434,7 +441,7 @@ Tên mã từ `lib/resultCodes.h`. Cột **Used by** dựa trên dispatcher và 
 - **Đồng bộ client.** Header message còn khai báo makeAnnounceFilmMessage, trong khi dispatcher không có lệnh công bố phim. Console in trạng thái logout sau khi đọc mã nhưng bỏ qua giá trị trả về.
 - **Cache suất chiếu.** Đã bỏ (tuần 7). SHOW_SEATS và đặt vé đọc thẳng CSDL; suất thêm bằng ADD_SHOWTIME đặt được ngay, không cần khởi động lại server.
 - **Seed mẫu.** Dòng tài khoản longmh trong `db/data.txt` thiếu dấu nháy đóng tên hiển thị. Cần xác nhận seed trước khi dùng các tài khoản README cho regression.
-- **Sprint 2 còn lại.** Hủy vé đã thanh toán có hoàn tiền, VIEW_PAYMENTS, nạp tiền ví, PING/PONG và giới hạn client là việc của tuần 7-8 theo kế hoạch; chưa có trong dispatcher.
+- **Tuần 8.** Hủy vé đã thanh toán có hoàn tiền, VIEW_PAYMENTS và nạp tiền ví.
 
 ### Chạy regression
 

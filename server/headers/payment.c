@@ -13,8 +13,18 @@ static int booking_status(MYSQL *db, unsigned long long booking_id, unsigned lon
 }
 
 static int pay_in_transaction(MYSQL *db, Session *session, unsigned long long booking_id,
+                              unsigned long long showtime_id,
                               char *resp_buf, size_t buf_size) {
     if (!tx_begin(db)) return DB_QUERY_ERROR;
+
+    StmtRows *locked = stmt_select(db, "SELECT id FROM showtimes WHERE id = ? FOR UPDATE",
+                                  "u", showtime_id);
+    if (!locked || !locked->count) {
+        if (locked) free_stmt_rows(locked);
+        tx_rollback(db);
+        return DB_QUERY_ERROR;
+    }
+    free_stmt_rows(locked);
 
     /* 1. Conditional update: only a PENDING, unexpired booking of THIS user can be paid.
      *    The user_id condition closes the IDOR hole (paying someone else's order). */
@@ -133,7 +143,8 @@ int handle_pay_booking(Session *session, const char *payload, char *resp_buf, si
     int code = SERVER_BUSY;
     db = booking_db_acquire();
     if (db) {
-        code = pay_in_transaction(db, session, booking_id, resp_buf, buf_size);
+        code = pay_in_transaction(db, session, booking_id, (unsigned long long)showtime_id,
+                                  resp_buf, buf_size);
         booking_db_release(db);
     }
     showtime_unlock((unsigned long long)showtime_id);

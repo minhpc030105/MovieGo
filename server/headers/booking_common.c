@@ -3,9 +3,9 @@
 MYSQL *booking_db_acquire(void) { return db_pool_acquire(DB_ACQUIRE_TIMEOUT_MS); }
 void booking_db_release(MYSQL *db) { db_pool_release(db); }
 
-bool tx_begin(MYSQL *db) { return mysql_query(db, "START TRANSACTION") == 0; }
-bool tx_commit(MYSQL *db) { return mysql_query(db, "COMMIT") == 0; }
-void tx_rollback(MYSQL *db) { mysql_query(db, "ROLLBACK"); }
+bool tx_begin(MYSQL *db) { return db_tx_begin(db) == 0; }
+bool tx_commit(MYSQL *db) { return db_tx_commit(db) == 0; }
+void tx_rollback(MYSQL *db) { db_tx_rollback(db); }
 
 int seat_is_unavailable(MYSQL *db, unsigned long long showtime_id, unsigned long long seat_id) {
     int found = 0;
