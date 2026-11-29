@@ -3,7 +3,6 @@
 #include <QByteArray>
 #include <QVBoxLayout>
 #include <QGridLayout>
-#include <QScrollArea>
 #include <QMessageBox>
 
 extern "C" {
@@ -99,12 +98,33 @@ void BookTicketDialog::setupUI()
     seatLabel->setStyleSheet("font-size: 16px; font-weight: bold; margin-bottom: 10px;");
     seatLabel->setAlignment(Qt::AlignCenter);
     
-    QScrollArea *seatScroll = new QScrollArea(seatPage);
-    seatScroll->setWidgetResizable(true);
-    QWidget *seatGrid = new QWidget(seatScroll);
-    seatGridLayout = new QGridLayout(seatGrid);
-    seatGridLayout->setAlignment(Qt::AlignTop | Qt::AlignLeft);
-    seatScroll->setWidget(seatGrid);
+    seatGridLayout = new QGridLayout();
+    seatGridLayout->addWidget(new QLabel("", seatPage), 0, 0);
+    for (int column = 1; column <= 10; ++column) {
+        QLabel *columnLabel = new QLabel(QString::number(column), seatPage);
+        columnLabel->setAlignment(Qt::AlignCenter);
+        seatGridLayout->addWidget(columnLabel, 0, column);
+    }
+    const QString rows = "ABCDE";
+    for (int row = 0; row < rows.size(); ++row) {
+        QLabel *rowLabel = new QLabel(QString(rows.at(row)), seatPage);
+        rowLabel->setAlignment(Qt::AlignCenter);
+        seatGridLayout->addWidget(rowLabel, row + 1, 0);
+        for (int column = 1; column <= 10; ++column) {
+            QString seatLabel = QString("%1-%2").arg(rows.at(row)).arg(column);
+            QPushButton *seatButton = new QPushButton(QString::number(column), seatPage);
+            seatButton->setProperty("seatLabel", seatLabel);
+            seatButton->setProperty("seatState", "BOOKED");
+            seatButton->setEnabled(false);
+            seatButton->setMinimumSize(40, 36);
+            seatButton->setStyleSheet("background-color: #f44336; color: white;");
+            seatGridLayout->addWidget(seatButton, row + 1, column);
+            seatButtons.insert(seatLabel, seatButton);
+            connect(seatButton, &QPushButton::clicked, this, [this, seatLabel]() {
+                toggleSeatSelection(seatLabel);
+            });
+        }
+    }
 
     selectedSeatsLabel = new QLabel("Selected seats: none", seatPage);
     selectedSeatsLabel->setAlignment(Qt::AlignCenter);
@@ -119,7 +139,7 @@ void BookTicketDialog::setupUI()
     seatBtnLayout->addWidget(selectSeatBtn);
     
     seatLayout->addWidget(seatLabel);
-    seatLayout->addWidget(seatScroll, 1);
+    seatLayout->addLayout(seatGridLayout);
     seatLayout->addWidget(selectedSeatsLabel);
     seatLayout->addLayout(seatBtnLayout);
     
@@ -233,7 +253,7 @@ void BookTicketDialog::loadSeats(const QString &showtimeId)
         QMessageBox::warning(this, "Error", "Invalid showtime!");
         return;
     }
-    if (result == NO_SEATS_AVAILABLE || result == NO_SEATS) {
+    if (result == NO_SEATS || result == NO_SEATS_AVAILABLE) {   // 3010: the server sends NO_SEATS for an empty room
         QMessageBox::information(this, "Info", "No seats available!");
         return;
     }
@@ -244,56 +264,41 @@ void BookTicketDialog::loadSeats(const QString &showtimeId)
     
     bool hasSeats = false;
     bool malformedSeat = false;
-    QString currentRow;
-    int row = -1;
-    int column = 1;
     
     for (char *row_text; (row_text = next_response_line(&reply)) != NULL;) {
         QString msg = QString::fromUtf8(row_text);
         QStringList parts = msg.split("|");
         bool validId = false;
-        if ((parts.size() != 3 && parts.size() != 4) || parts[0] != "SEAT") {
+        // SEAT|id|A-1|STATE (STATE is AVAILABLE, HELD or BOOKED since week 7)
+        if (parts.size() != 4 || parts[0] != "SEAT") {
             malformedSeat = true;
             continue;
         }
         parts[1].trimmed().toULongLong(&validId);
-        const QString seatId = parts[1].trimmed();
-        const QString label = parts[2].trimmed();
-        const int separator = label.indexOf('-');
-        if (!validId || seatButtons.contains(seatId) ||
-            separator <= 0 || separator == label.size() - 1) {
+        QStringList seatParts = parts[2].trimmed().split("-");
+        if (!validId || seatParts.size() != 2) {
             malformedSeat = true;
             continue;
         }
 
-        const QString state = parts.size() == 4 ? parts[3] : "AVAILABLE";
-        if (state != "AVAILABLE" && state != "HELD" && state != "BOOKED") {
-            malformedSeat = true;
+        int row = QString("ABCDE").indexOf(seatParts[0].trimmed());
+        bool validColumn = false;
+        int column = seatParts[1].trimmed().toInt(&validColumn);
+        QString seatLabel = QString("%1-%2").arg(seatParts[0].trimmed()).arg(column);
+        if (row < 0 || !validColumn || column < 1 || column > 10 ||
+            !seatButtons.contains(seatLabel)) {
             continue;
         }
-        const QString rowName = label.left(separator);
-        if (rowName != currentRow) {
-            currentRow = rowName;
-            seatGridLayout->addWidget(new QLabel(rowName), ++row, 0);
-            column = 1;
+        if (parts[3].trimmed() != "AVAILABLE") {
+            continue;   // HELD / BOOKED seats stay disabled
         }
-        const QString number = label.mid(separator + 1);
-        const QString seatLabel = number.startsWith(rowName) ? number : label;
-        QPushButton *button = new QPushButton(seatLabel);
-        button->setMinimumSize(40, 36);
-        button->setProperty("seatState", state);
-        button->setEnabled(state == "AVAILABLE");
-        if (state == "AVAILABLE") {
-            button->setStyleSheet("background-color: #eeeeee; color: black;");
-            hasSeats = true;
-        } else if (state == "HELD") {
-            button->setStyleSheet("background-color: #ffcc57; color: black;");
-        } else {
-            button->setStyleSheet("background-color: #f44336; color: white;");
-        }
-        seatGridLayout->addWidget(button, row, column++);
-        seatButtons.insert(seatId, button);
-        connect(button, &QPushButton::clicked, this, [this, seatId]() { toggleSeatSelection(seatId); });
+
+        QPushButton *button = seatButtons.value(seatLabel);
+        button->setProperty("seatId", parts[1].trimmed());
+        button->setProperty("seatState", "AVAILABLE");
+        button->setEnabled(true);
+        button->setStyleSheet("background-color: #eeeeee; color: black;");
+        hasSeats = true;
     }
 
     if (malformedSeat) {
@@ -313,13 +318,14 @@ void BookTicketDialog::resetSeatGrid()
 {
     selectedSeatIds.clear();
     selectedSeatLabels.clear();
-    seatButtons.clear();
-    while (QLayoutItem *item = seatGridLayout->takeAt(0)) {
-        delete item->widget();
-        delete item;
+    for (QPushButton *button : seatButtons) {
+        button->setProperty("seatId", QString());
+        button->setProperty("seatState", "BOOKED");
+        button->setEnabled(false);
+        button->setStyleSheet("background-color: #f44336; color: white;");
     }
     updateSelectedSeatsLabel();
-    selectSeatBtn->setEnabled(false);
+    selectSeatBtn->setEnabled(true);
 }
 
 void BookTicketDialog::updateSelectedSeatsLabel()
@@ -329,9 +335,9 @@ void BookTicketDialog::updateSelectedSeatsLabel()
         : "Selected seats: " + selectedSeatLabels.join(", "));
 }
 
-void BookTicketDialog::toggleSeatSelection(const QString &seatId)
+void BookTicketDialog::toggleSeatSelection(const QString &seatLabel)
 {
-    QPushButton *button = seatButtons.value(seatId, nullptr);
+    QPushButton *button = seatButtons.value(seatLabel, nullptr);
     if (!button) return;
 
     QString state = button->property("seatState").toString();
@@ -341,12 +347,12 @@ void BookTicketDialog::toggleSeatSelection(const QString &seatId)
                                  "You can select up to 10 seats.");
             return;
         }
-        selectedSeatIds.append(seatId);
-        selectedSeatLabels.append(button->text());
+        selectedSeatIds.append(button->property("seatId").toString());
+        selectedSeatLabels.append(seatLabel);
         button->setProperty("seatState", "SELECTED");
         button->setStyleSheet("background-color: #4caf50; color: white;");
     } else if (state == "SELECTED") {
-        int selectedIndex = selectedSeatIds.indexOf(seatId);
+        int selectedIndex = selectedSeatLabels.indexOf(seatLabel);
         if (selectedIndex >= 0) {
             selectedSeatLabels.removeAt(selectedIndex);
             selectedSeatIds.removeAt(selectedIndex);
