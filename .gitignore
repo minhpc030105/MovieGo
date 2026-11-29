@@ -18,6 +18,7 @@ docs/
 # Project specific compiled binaries
 client_out
 server_out
+*_out
 test_connect
 
 # Debugging & Profiling

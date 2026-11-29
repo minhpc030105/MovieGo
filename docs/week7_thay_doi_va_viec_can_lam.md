@@ -59,7 +59,6 @@
 ## 4. Cách chạy và kiểm tra
 
 ```bash
-git apply week7_booking.patch                       # hoặc chép các tệp trong week7_changed_files.zip
 mysql -u root -p booking < db/upgrade_week7.sql     # chỉ cần nếu DB đã có từ trước (booking_v2.sql đã có cột price)
 make clean && make all
 make test_booking_lock && ./test_booking_lock_out   # không cần CSDL
