@@ -16,6 +16,10 @@
  * ALWAYS ROLLBACK or COMMIT before booking_db_release (pool rule from the sprint plan).
  */
 MYSQL *booking_db_acquire(void);
+/*
+ * Trả kết nối về pool. Luôn gọi SAU tx_commit() hoặc tx_rollback() —
+ * pool không tự ROLLBACK (xem db_pool.c db_pool_release).
+ */
 void booking_db_release(MYSQL *db);
 
 bool tx_begin(MYSQL *db);
