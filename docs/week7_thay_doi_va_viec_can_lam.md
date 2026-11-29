@@ -102,7 +102,7 @@ Kết quả đúng: 5 client đầu được phục vụ, client thứ 6 trở �
 
 ## 3. Kế hoạch tuần 7 – 9
 
-Quy tắc nhóm giữ nguyên: không push thẳng `main`, mỗi PR có ít nhất một người review trong 24 giờ, họp nhanh vào thứ Tư và Chủ nhật. Việc của Minh ở tuần 7 đã xong, nên không còn việc nào giao cho Minh trong tuần 7. Việc của Trang được giữ nhẹ nhất mỗi tuần.
+Quy tắc nhóm giữ nguyên: không push thẳng `main`, mỗi PR có ít nhất một người review trong 24 giờ, họp nhanh vào thứ Tư và Chủ nhật. 
 
 ### Tuần 7 (đến 29/11): phần còn lại
 
@@ -117,7 +117,7 @@ Quy tắc nhóm giữ nguyên: không push thẳng `main`, mỗi PR có ít nh�
   - Chuyển `handle_view_tickets`, `handle_ticket_detail` sang prepared statement; bỏ so sánh mật khẩu thuần văn bản trong `queryUser.c`.
   - Rà soát mọi transaction: nhánh lỗi nào cũng ROLLBACK trước khi trả kết nối; quyết định có thêm ROLLBACK an toàn vào `db_pool_release()` hay không.
   - Chạy mục 2.4 trên máy nhóm và báo kết quả vào PR.
-- **Trang (nhẹ nhất)**
+- **Trang**
   - Console: dùng `BOOK_TICKETS` (nhập `12,13,14`), sau đó hỏi thanh toán hoặc hủy theo `booking_id`; hiển thị mã lỗi mới.
   - Đọc lại `docs/protocol.md` và báo lỗi sai.
 
@@ -140,7 +140,7 @@ Quy tắc nhóm giữ nguyên: không push thẳng `main`, mỗi PR có ít nh�
   - Thử tấn công nội bộ: SQL injection, tài khoản thường gọi lệnh Admin.
   - Kiểm tra pool tự phục hồi khi ngắt kết nối MySQL; đặt `innodb_lock_wait_timeout`.
   - Qt: màn hình lịch sử vé đã mua kèm nút Hủy vé (dùng lệnh của Minh).
-- **Trang (nhẹ nhất)**
+- **Trang**
   - Qt: sơ đồ ghế 4 màu (trắng trống, vàng đang giữ, đỏ đã bán, xanh đang chọn), đồng hồ đếm ngược 10:00 sau khi giữ ghế, hiển thị số dư ví.
   - Chụp ảnh màn hình mốc để báo cáo thấy giao diện thay đổi theo tuần.
 
@@ -158,5 +158,5 @@ Quy tắc nhóm giữ nguyên: không push thẳng `main`, mỗi PR có ít nh�
 - **Hưng**
   - Cài đặt sạch trên máy ảo Ubuntu theo `README.md`.
   - Viết phần CSDL và bảo mật của báo cáo; chốt phần thanh toán là ví nội bộ (không phải VNPAY) trong báo cáo.
-- **Trang (nhẹ nhất)**
+- **Trang**
   - Soạn kịch bản demo từng bước và quay sẵn video dự phòng.
