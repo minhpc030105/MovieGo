@@ -241,6 +241,12 @@ void db_pool_release(MYSQL *conn) {
         return;
     }
 
+    /*
+     * QUAN TRỌNG (transaction contract): Caller phải COMMIT hoặc ROLLBACK
+     * trước khi gọi hàm này. Pool không tự ROLLBACK để tránh round-trip
+     * thừa. Các handler OWN_DB (booking.c, payment.c) đã tuân thủ điều này.
+     * Nếu vi phạm, kết nối tiếp theo có thể thấy transaction cũ còn mở.
+     */
     pthread_mutex_lock(&g_pool.lock);
 
     if (!g_pool.is_initialized) {

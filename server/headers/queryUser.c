@@ -22,13 +22,14 @@ int user_verify_login(MYSQL *db, const char *username, const char *password,
     char *stored_salt = rows->data[0][2];
     char *role_str = rows->data[0][3];
 
-    int verified = 0;
-    if (stored_salt && strlen(stored_salt) > 0) {
-        verified = verify_password(password, stored_salt, stored_hash);
-    } else {
-        /* Fallback cho tài khoản chưa có salt (backward compatibility) */
-        verified = (strcmp(stored_hash, password) == 0);
+    /* Chỉ chấp nhận tài khoản đã có salt (PBKDF2). Tài khoản cũ không có salt
+     * phải được tạo lại bằng booking_v2.sql hoặc CHANGE_PASSWORD.
+     * Bỏ nhánh so sánh plaintext — tuần 7, lỗi 7. */
+    if (!stored_salt || strlen(stored_salt) == 0) {
+        free_stmt_rows(rows);
+        return 1; /* No salt -> reject (treat as wrong password) */
     }
+    int verified = verify_password(password, stored_salt, stored_hash);
 
     if (!verified) {
         free_stmt_rows(rows);
@@ -77,12 +78,12 @@ int user_change_password(MYSQL *db, unsigned long long user_id,
     char *stored_hash = rows->data[0][0];
     char *stored_salt = rows->data[0][1];
 
-    int verified = 0;
-    if (stored_salt && strlen(stored_salt) > 0) {
-        verified = verify_password(old_password, stored_salt, stored_hash);
-    } else {
-        verified = (strcmp(stored_hash, old_password) == 0);
+    /* Bỏ nhánh plaintext — tuần 7, lỗi 7. Xem user_verify_login. */
+    if (!stored_salt || strlen(stored_salt) == 0) {
+        free_stmt_rows(rows);
+        return 0; /* No salt -> reject (treat as wrong old password) */
     }
+    int verified = verify_password(old_password, stored_salt, stored_hash);
     free_stmt_rows(rows);
 
     if (!verified) {
