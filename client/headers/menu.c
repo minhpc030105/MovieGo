@@ -36,7 +36,7 @@ void viewUser(){
     printf("--------------Welcome to MovieGo------------------\n\n");
     printf("1. Browse films\n");
     printf("2. Search film \n");
-    printf("3. Book ticket\n");
+    printf("3. Book tickets\n");
     printf("4. View tickets\n");
     printf("5. Logout\n");
     printf("6. Change Password\n");
@@ -109,7 +109,7 @@ void getPremieredTimeID(char *time_id) {
 /*----------BOOK TICKET--------*/
 void bookTicket(){
     printf("--------------Welcome to MovieGo------------------\n\n");
-    printf("1. Book Ticket\n");
+    printf("1. Book tickets\n");
     printf("2. Return\n\n");
     printf("---------------------------------------------------\n");
 }
@@ -124,10 +124,6 @@ void getCinemaID(char *cinema_id) {
 
 void getShowTimeID(char *showtime_id) {
     getInput("Enter showtime ID: ", showtime_id, 255);
-}
-
-void getSeatID(char *seat_id) {
-    getInput("Enter seat ID: ", seat_id, 255);
 }
 
 /*----------END BOOK TICKET----------*/
