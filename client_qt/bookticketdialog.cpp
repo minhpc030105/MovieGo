@@ -1,14 +1,64 @@
 #include "bookticketdialog.h"
 #include "responsecodes.h"
 #include <QByteArray>
+#include <QFutureWatcher>
+#include <QScopedValueRollback>
+#include <QSet>
+#include <QTimer>
+#include <QtConcurrentRun>
+#include <utility>
 #include <QVBoxLayout>
 #include <QGridLayout>
 #include <QMessageBox>
 
-extern "C" {
-    #include "../lib/socket/socket.h"
-    #include "../lib/messages/message.h"
-    #include "../client/headers/menu.h"
+#include "../lib/socket/socket.h"
+
+namespace {
+constexpr int MaxSeats = 10;
+constexpr qint64 HoldDurationMs = 10 * 60 * 1000;
+using Response = std::pair<int, QStringList>;
+
+void setSeatState(QPushButton *button, const QString &state)
+{
+    QString color = "#d1d5db";
+    if (state == "AVAILABLE") color = "#f5f5f5";
+    else if (state == "HELD") color = "#facc15";
+    else if (state == "BOOKED") color = "#ef4444";
+    else if (state == "SELECTED") color = "#4ade80";
+
+    button->setProperty("seatState", state);
+    button->setEnabled(state == "AVAILABLE" || state == "SELECTED");
+    button->setStyleSheet("background-color: " + color + "; color: #111827;");
+    const QString description = button->property("seatLabel").toString() + " · " + state;
+    button->setToolTip(description);
+    button->setAccessibleName(description);
+}
+
+QString gridSeatLabel(const QString &label)
+{
+    const QStringList parts = label.split('-');
+    if (parts.size() != 2 || parts[0].size() != 1 || !QString("ABCDE").contains(parts[0])) return {};
+
+    // The seed data may store A1 as the seat number, which SHOW_SEATS emits as A-A1.
+    QString number = parts[1];
+    if (number.startsWith(parts[0])) number.remove(0, 1);
+    bool valid = false;
+    const int column = number.toInt(&valid);
+    return valid && column >= 1 && column <= 10 ? parts[0] + "-" + QString::number(column) : QString();
+}
+
+QStringList bookingFields(const QStringList &lines, int count, const QString &status)
+{
+    if (lines.size() != 1) return {};
+    const QStringList fields = lines.first().split('|');
+    if (fields.size() != count || fields[0] != "BOOKING" || fields[2] != status) return {};
+    bool validId = false;
+    if (fields[1].toInt(&validId) <= 0 || !validId) return {};
+    for (const QString &field : fields) {
+        if (field.isEmpty()) return {};
+    }
+    return fields;
+}
 }
 
 BookTicketDialog::BookTicketDialog(int sockfd, QWidget *parent)
@@ -20,8 +70,9 @@ BookTicketDialog::BookTicketDialog(int sockfd, QWidget *parent)
     loadFilms();
 }
 
-BookTicketDialog::~BookTicketDialog()
+void BookTicketDialog::reject()
 {
+    if (!requestInProgress) QDialog::reject();
 }
 
 void BookTicketDialog::setupUI()
@@ -94,7 +145,7 @@ void BookTicketDialog::setupUI()
     seatPage = new QWidget();
     QVBoxLayout *seatLayout = new QVBoxLayout(seatPage);
     
-    QLabel *seatLabel = new QLabel("Step 4: Select a Seat", seatPage);
+    QLabel *seatLabel = new QLabel("Step 4: Select Seats", seatPage);
     seatLabel->setStyleSheet("font-size: 16px; font-weight: bold; margin-bottom: 10px;");
     seatLabel->setAlignment(Qt::AlignCenter);
     
@@ -114,10 +165,8 @@ void BookTicketDialog::setupUI()
             QString seatLabel = QString("%1-%2").arg(rows.at(row)).arg(column);
             QPushButton *seatButton = new QPushButton(QString::number(column), seatPage);
             seatButton->setProperty("seatLabel", seatLabel);
-            seatButton->setProperty("seatState", "BOOKED");
-            seatButton->setEnabled(false);
+            setSeatState(seatButton, "NO DATA");
             seatButton->setMinimumSize(40, 36);
-            seatButton->setStyleSheet("background-color: #f44336; color: white;");
             seatGridLayout->addWidget(seatButton, row + 1, column);
             seatButtons.insert(seatLabel, seatButton);
             connect(seatButton, &QPushButton::clicked, this, [this, seatLabel]() {
@@ -131,7 +180,7 @@ void BookTicketDialog::setupUI()
     
     QHBoxLayout *seatBtnLayout = new QHBoxLayout();
     backFromSeatBtn = new QPushButton("← Back", seatPage);
-    selectSeatBtn = new QPushButton("Confirm Booking", seatPage);
+    selectSeatBtn = new QPushButton("Hold Seats", seatPage);
     backFromSeatBtn->setMinimumHeight(40);
     selectSeatBtn->setMinimumHeight(40);
     selectSeatBtn->setStyleSheet("background-color: #4CAF50; color: white; font-weight: bold;");
@@ -140,14 +189,41 @@ void BookTicketDialog::setupUI()
     
     seatLayout->addWidget(seatLabel);
     seatLayout->addLayout(seatGridLayout);
+    seatLayout->addWidget(new QLabel("White: Available   Yellow: Held   Red: Booked   Green: Selected", seatPage));
+    seatStatusLabel = new QLabel(seatPage);
+    seatStatusLabel->setWordWrap(true);
+    seatStatusLabel->setTextFormat(Qt::PlainText);
+    seatLayout->addWidget(seatStatusLabel);
     seatLayout->addWidget(selectedSeatsLabel);
     seatLayout->addLayout(seatBtnLayout);
     
+    bookingPage = new QWidget();
+    auto *bookingLayout = new QVBoxLayout(bookingPage);
+    bookingLabel = new QLabel(bookingPage);
+    bookingLabel->setTextFormat(Qt::PlainText);
+    bookingLabel->setWordWrap(true);
+    countdownLabel = new QLabel(bookingPage);
+    countdownLabel->setAlignment(Qt::AlignCenter);
+    countdownLabel->setStyleSheet("font-size: 24px; font-weight: bold;");
+    auto *payBtn = new QPushButton("Pay Booking", bookingPage);
+    auto *cancelBtn = new QPushButton("Cancel Booking", bookingPage);
+    bookingLayout->addWidget(bookingLabel);
+    bookingLayout->addWidget(countdownLabel);
+    bookingLayout->addWidget(payBtn);
+    bookingLayout->addWidget(cancelBtn);
+    connect(payBtn, &QPushButton::clicked, this, [this] { resolveBooking(true); });
+    connect(cancelBtn, &QPushButton::clicked, this, [this] { resolveBooking(false); });
+    countdownTimer = new QTimer(this);
+    countdownTimer->setInterval(1000);
+    connect(countdownTimer, &QTimer::timeout, this, &BookTicketDialog::updateCountdown);
+    updateSelectedSeatsLabel();
+
     // Add pages to stacked widget
     stackedWidget->addWidget(filmPage);
     stackedWidget->addWidget(cinemaPage);
     stackedWidget->addWidget(showtimePage);
     stackedWidget->addWidget(seatPage);
+    stackedWidget->addWidget(bookingPage);
     
     mainLayout->addWidget(stackedWidget);
     
@@ -238,80 +314,74 @@ void BookTicketDialog::loadShowtimes(const QString &filmId, const QString &cinem
     }
 }
 
+void BookTicketDialog::request(const QString &payload,
+                               std::function<void(int, const QStringList &)> complete)
+{
+    if (requestInProgress) return;
+    requestInProgress = true;
+    stackedWidget->setEnabled(false);
+
+    auto *watcher = new QFutureWatcher<Response>(this);
+    connect(watcher, &QFutureWatcher<Response>::finished, this, [this, watcher, complete] {
+        const Response response = watcher->result();
+        watcher->deleteLater();
+        requestInProgress = false;
+        stackedWidget->setEnabled(true);
+        complete(response.first, response.second);
+    });
+
+    const int fd = sockfd;
+    const QByteArray bytes = payload.toUtf8();
+    watcher->setFuture(QtConcurrent::run([fd, bytes]() -> Response {
+        MovieResponse reply;
+        const int code = sendMessage(fd, bytes.constData()) < 0 ? -1 : receive_response(fd, &reply);
+        QStringList lines;
+        if (code >= 0) {
+            while (const char *line = next_response_line(&reply)) {
+                lines.append(QString::fromUtf8(line));
+            }
+        }
+        return {code, lines};
+    }));
+}
+
 void BookTicketDialog::loadSeats(const QString &showtimeId)
 {
     resetSeatGrid();
-    char message[2048];
-    sprintf(message, "SHOW_SEATS\r\n%s\r\n", showtimeId.toUtf8().constData());
-    sendMessage(sockfd, message);
-    
-    MovieResponse reply;
-    int result = receive_response(sockfd, &reply);
-    if (showQtResponseCodeMessage(this, result)) return;
-    
-    if (result == INVALID_REQUEST || result == INVALID_SHOWTIME) {
-        QMessageBox::warning(this, "Error", "Invalid showtime!");
-        return;
-    }
-    if (result == NO_SEATS || result == NO_SEATS_AVAILABLE) {   // 3010: the server sends NO_SEATS for an empty room
-        QMessageBox::information(this, "Info", "No seats available!");
-        return;
-    }
-    if (result != VIEW_CHAIR_SUCCESS) {
-        QMessageBox::warning(this, "Error", "Failed to load seats!");
-        return;
-    }
-    
-    bool hasSeats = false;
-    bool malformedSeat = false;
-    
-    for (char *row_text; (row_text = next_response_line(&reply)) != NULL;) {
-        QString msg = QString::fromUtf8(row_text);
-        QStringList parts = msg.split("|");
-        bool validId = false;
-        // SEAT|id|A-1|STATE (STATE is AVAILABLE, HELD or BOOKED since week 7)
-        if (parts.size() != 4 || parts[0] != "SEAT") {
-            malformedSeat = true;
-            continue;
+    request("SHOW_SEATS\r\n" + showtimeId, [this](int result, const QStringList &lines) {
+        if (result == NO_SEATS || result == NO_SEATS_AVAILABLE) {
+            QMessageBox::information(this, "Seats", "No seats available.");
+            return;
         }
-        parts[1].trimmed().toULongLong(&validId);
-        QStringList seatParts = parts[2].trimmed().split("-");
-        if (!validId || seatParts.size() != 2) {
-            malformedSeat = true;
-            continue;
+        if (result != VIEW_CHAIR_SUCCESS) {
+            showBookingError(result, "Failed to load seats.");
+            return;
         }
 
-        int row = QString("ABCDE").indexOf(seatParts[0].trimmed());
-        bool validColumn = false;
-        int column = seatParts[1].trimmed().toInt(&validColumn);
-        QString seatLabel = QString("%1-%2").arg(seatParts[0].trimmed()).arg(column);
-        if (row < 0 || !validColumn || column < 1 || column > 10 ||
-            !seatButtons.contains(seatLabel)) {
-            continue;
-        }
-        if (parts[3].trimmed() != "AVAILABLE") {
-            continue;   // HELD / BOOKED seats stay disabled
-        }
+        QSet<int> seatIds;
+        for (const QString &line : lines) {
+            const QStringList fields = line.split('|');
+            bool validId = false;
+            const int id = fields.size() == 4 ? fields[1].toInt(&validId) : 0;
+            if (!validId || id <= 0 || fields[0] != "SEAT" || seatIds.contains(id) ||
+                (fields[3] != "AVAILABLE" && fields[3] != "HELD" && fields[3] != "BOOKED")) {
+                resetSeatGrid();
+                showBookingError(result, "The server returned invalid seat data.");
+                return;
+            }
 
-        QPushButton *button = seatButtons.value(seatLabel);
-        button->setProperty("seatId", parts[1].trimmed());
-        button->setProperty("seatState", "AVAILABLE");
-        button->setEnabled(true);
-        button->setStyleSheet("background-color: #eeeeee; color: black;");
-        hasSeats = true;
-    }
-
-    if (malformedSeat) {
-        resetSeatGrid();
-        QMessageBox::warning(this, "Error", "The server returned invalid seat data.");
-        return;
-    }
-    
-    if (!hasSeats) {
-        selectSeatBtn->setEnabled(false);
-    } else {
-        selectSeatBtn->setEnabled(true);
-    }
+            seatIds.insert(id);
+            auto *button = seatButtons.value(gridSeatLabel(fields[2]), nullptr);
+            if (!button) continue;
+            if (!button->property("seatId").toString().isEmpty()) {
+                resetSeatGrid();
+                showBookingError(result, "The server returned duplicate seat positions.");
+                return;
+            }
+            button->setProperty("seatId", fields[1]);
+            setSeatState(button, fields[3]);
+        }
+    });
 }
 
 void BookTicketDialog::resetSeatGrid()
@@ -320,45 +390,39 @@ void BookTicketDialog::resetSeatGrid()
     selectedSeatLabels.clear();
     for (QPushButton *button : seatButtons) {
         button->setProperty("seatId", QString());
-        button->setProperty("seatState", "BOOKED");
-        button->setEnabled(false);
-        button->setStyleSheet("background-color: #f44336; color: white;");
+        setSeatState(button, "NO DATA");
     }
     updateSelectedSeatsLabel();
-    selectSeatBtn->setEnabled(true);
 }
 
 void BookTicketDialog::updateSelectedSeatsLabel()
 {
     selectedSeatsLabel->setText(selectedSeatLabels.isEmpty()
         ? "Selected seats: none"
-        : "Selected seats: " + selectedSeatLabels.join(", "));
+        : QString("Selected seats (%1/%2): %3")
+            .arg(selectedSeatLabels.size()).arg(MaxSeats).arg(selectedSeatLabels.join(", ")));
+    selectSeatBtn->setEnabled(!selectedSeatIds.isEmpty());
 }
 
 void BookTicketDialog::toggleSeatSelection(const QString &seatLabel)
 {
-    QPushButton *button = seatButtons.value(seatLabel, nullptr);
-    if (!button) return;
+    auto *button = seatButtons.value(seatLabel, nullptr);
+    if (!button || requestInProgress) return;
 
-    QString state = button->property("seatState").toString();
+    const QString state = button->property("seatState").toString();
     if (state == "AVAILABLE") {
-        if (selectedSeatIds.size() >= 10) {
-            QMessageBox::warning(this, "Seat Limit",
-                                 "You can select up to 10 seats.");
+        if (selectedSeatIds.size() >= MaxSeats) {
+            QMessageBox::warning(this, "Seat Limit", "You can select up to 10 seats.");
             return;
         }
         selectedSeatIds.append(button->property("seatId").toString());
         selectedSeatLabels.append(seatLabel);
-        button->setProperty("seatState", "SELECTED");
-        button->setStyleSheet("background-color: #4caf50; color: white;");
+        setSeatState(button, "SELECTED");
     } else if (state == "SELECTED") {
-        int selectedIndex = selectedSeatLabels.indexOf(seatLabel);
-        if (selectedIndex >= 0) {
-            selectedSeatLabels.removeAt(selectedIndex);
-            selectedSeatIds.removeAt(selectedIndex);
-        }
-        button->setProperty("seatState", "AVAILABLE");
-        button->setStyleSheet("background-color: #eeeeee; color: black;");
+        const int index = selectedSeatLabels.indexOf(seatLabel);
+        selectedSeatLabels.removeAt(index);
+        selectedSeatIds.removeAt(index);
+        setSeatState(button, "AVAILABLE");
     }
     updateSelectedSeatsLabel();
 }
@@ -413,40 +477,108 @@ void BookTicketDialog::onSelectShowtime()
     
     selectedShowtimeId = parts[0].trimmed();
     
-    loadSeats(selectedShowtimeId);
+    seatStatusLabel->clear();
     stackedWidget->setCurrentWidget(seatPage);
+    loadSeats(selectedShowtimeId);
 }
 
 void BookTicketDialog::onBookTicket()
 {
-    if (selectedSeatIds.isEmpty()) {
-        QMessageBox::warning(this, "Warning", "Please select a seat!");
-        return;
-    }
+    if (requestInProgress || selectedSeatIds.isEmpty() || !booking.id.isEmpty()) return;
 
-    if (selectedSeatIds.size() > 1) {
-        QMessageBox::information(this, "Booking Not Available",
-                                 "The server does not support booking multiple seats yet. "
-                                 "Your selected seats are kept for the future booking flow.");
-        return;
+    const QString seatIds = selectedSeatIds.join(',');
+    seatStatusLabel->clear();
+    request("BOOK_TICKETS\r\n" + selectedShowtimeId + "\r\n" + seatIds,
+            [this, seatIds](int result, const QStringList &lines) {
+        if (result != BOOK_TICKETS_SUCCESS) {
+            showBookingError(result, "Failed to hold seats.");
+            if (result == SEAT_TAKEN || result == INVALID_SEAT_LIST) loadSeats(selectedShowtimeId);
+            return;
+        }
+
+        const QStringList fields = bookingFields(lines, 6, "PENDING");
+        if (fields.isEmpty() || fields[5] != seatIds) {
+            showBookingError(result, "The server confirmed the hold but returned invalid booking details.");
+            loadSeats(selectedShowtimeId);
+            return;
+        }
+        booking = {fields[1], fields[3], fields[4], fields[5].split(',')};
+        bookingLabel->setText(QString("Booking %1 · PENDING\nSeats held (%2): %3\nTotal: %4\n"
+                                      "Expires at (server time): %5")
+                              .arg(booking.id).arg(booking.seatIds.size())
+                              .arg(selectedSeatLabels.join(", "), booking.total, booking.expiresAt));
+        stackedWidget->setCurrentWidget(bookingPage);
+        bookingClock.start();
+        updateCountdown();
+        countdownTimer->start();
+    });
+}
+
+void BookTicketDialog::resolveBooking(bool pay)
+{
+    if (requestInProgress || booking.id.isEmpty()) return;
+    const QString command = pay ? "PAY_BOOKING" : "CANCEL_BOOKING";
+    request(command + "\r\n" + booking.id, [this, pay](int result, const QStringList &lines) {
+        if (pay && result == PAY_BOOKING_SUCCESS) {
+            const QStringList fields = bookingFields(lines, 5, "PAID");
+            if (fields.isEmpty() || fields[1] != booking.id) {
+                finishBooking(QString("Booking %1 · PAID. Payment details could not be read.").arg(booking.id));
+            } else {
+                finishBooking(QString("Booking %1 · PAID\nTotal: %2\nWallet balance: %3")
+                              .arg(fields[1], fields[3], fields[4]));
+            }
+            return;
+        }
+        if (!pay && result == CANCEL_BOOKING_SUCCESS) {
+            finishBooking(QString("Booking %1 cancelled. Seats released.").arg(booking.id));
+            return;
+        }
+
+        {
+            // The message box runs a nested event loop. Defer expiry handling until it closes.
+            const QScopedValueRollback<bool> guard(requestInProgress, true);
+            showBookingError(result, pay ? "Payment failed." : "Cancellation failed.");
+        }
+        if (result == PAY_ALREADY_DONE || result == BOOKING_EXPIRED ||
+            result == BOOKING_NOT_FOUND || result == BOOKING_NOT_PENDING) {
+            finishBooking(QString("Booking %1 is no longer pending.").arg(booking.id));
+        } else {
+            updateCountdown();
+        }
+    });
+}
+
+void BookTicketDialog::updateCountdown()
+{
+    if (booking.id.isEmpty()) return;
+
+    // expires_at is a database-local timestamp. The response supplies no time zone
+    // or server clock, so estimate the hold with a monotonic clock on this client.
+    const qint64 seconds = qMax<qint64>(0, (HoldDurationMs - bookingClock.elapsed() + 999) / 1000);
+    countdownLabel->setText(QString("%1:%2").arg(seconds / 60, 2, 10, QChar('0'))
+                            .arg(seconds % 60, 2, 10, QChar('0')));
+    if (seconds == 0) {
+        countdownTimer->stop();
+        if (!requestInProgress) {
+            finishBooking(QString("The estimated hold time for booking %1 has expired.").arg(booking.id));
+        }
     }
-    
-    // Send booking request
-    char message[2048];
-    QByteArray showtimeId = selectedShowtimeId.toUtf8();
-    QByteArray seatId = selectedSeatIds.first().toUtf8();
-    makeBookTicketMessage(showtimeId.data(), seatId.data(), message);
-    sendMessage(sockfd, message);
-    
-    int result = recvResult(sockfd);
-    
-    if (result == BOOK_TICKET_SUCCESS) {
-        QMessageBox::information(this, "Success", "Ticket booked successfully!");
-        accept();
-    } else if (showQtResponseCodeMessage(this, result)) {
-        return;
-    } else {
-        QMessageBox::critical(this, "Failed", "Booking failed! Seat may already be booked.");
+}
+
+void BookTicketDialog::finishBooking(const QString &message)
+{
+    countdownTimer->stop();
+    booking = {};
+    seatStatusLabel->setText(message);
+    stackedWidget->setCurrentWidget(seatPage);
+    loadSeats(selectedShowtimeId);
+}
+
+void BookTicketDialog::showBookingError(int code, const QString &fallback)
+{
+    if (!showQtResponseCodeMessage(this, code)) {
+        const QString message = code < 0 ? "Connection or response error." : fallback;
+        QMessageBox::warning(this, "Booking", message + QString(" (%1)").arg(code));
     }
 }
 

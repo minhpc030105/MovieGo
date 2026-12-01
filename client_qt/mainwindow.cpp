@@ -238,8 +238,12 @@ void MainWindow::onSearchFilmClicked()
 
 void MainWindow::onBookTicketClicked()
 {
+    // The modal booking dialog owns the socket until its last request completes.
+    const bool resumePing = pingTimer->isActive();
+    pingTimer->stop();
     BookTicketDialog dialog(sockfd, this);
     dialog.exec();
+    if (resumePing) pingTimer->start();
 }
 
 void MainWindow::onViewTicketsClicked()

@@ -2,6 +2,8 @@
 #define BOOKTICKETDIALOG_H
 
 #include <QDialog>
+#include <QElapsedTimer>
+#include <functional>
 #include <QListWidget>
 #include <QPushButton>
 #include <QLabel>
@@ -10,6 +12,7 @@
 #include <QStringList>
 
 class QGridLayout;
+class QTimer;
 
 class BookTicketDialog : public QDialog
 {
@@ -17,7 +20,7 @@ class BookTicketDialog : public QDialog
 
 public:
     explicit BookTicketDialog(int sockfd, QWidget *parent = nullptr);
-    ~BookTicketDialog();
+    void reject() override;
 
 private slots:
     void onSelectFilm();
@@ -33,10 +36,16 @@ private:
     void loadShowtimes(const QString &filmId, const QString &cinemaId);
     void loadSeats(const QString &showtimeId);
     void resetSeatGrid();
+    void request(const QString &payload, std::function<void(int, const QStringList &)> complete);
+    void resolveBooking(bool pay);
+    void updateCountdown();
+    void finishBooking(const QString &message);
+    void showBookingError(int code, const QString &fallback);
     void updateSelectedSeatsLabel();
     void toggleSeatSelection(const QString &seatLabel);
     
     int sockfd;
+    bool requestInProgress = false;
     
     QStackedWidget *stackedWidget;
     
@@ -67,12 +76,21 @@ private:
     QStringList selectedSeatIds;
     QStringList selectedSeatLabels;
     
-    // Step 5: Confirmation
-    QWidget *confirmPage;
-    QLabel *confirmLabel;
-    QPushButton *confirmBookBtn;
-    QPushButton *backFromConfirmBtn;
-    
+    QLabel *seatStatusLabel;
+
+    QWidget *bookingPage;
+    QLabel *bookingLabel;
+    QLabel *countdownLabel;
+    QTimer *countdownTimer;
+    QElapsedTimer bookingClock;
+
+    struct Booking {
+        QString id;
+        QString total;
+        QString expiresAt;
+        QStringList seatIds;
+    } booking;
+
     QString selectedFilmId;
     QString selectedCinemaId;
     QString selectedShowtimeId;
