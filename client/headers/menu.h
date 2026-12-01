@@ -49,8 +49,6 @@ void getFilmID(char *film_id);
 
 void getShowTimeID(char *showtime_id);
 
-void getSeatID(char *seat_id);
-
 /*----------END BOOK TICKET--------*/
 
 
