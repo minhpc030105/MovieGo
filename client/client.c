@@ -36,6 +36,11 @@ int main(int argc, char **argv) {
         perror("\nERROR: ");
         return 0;
     }
+    if (set_client_socket_timeout(sockfd) < 0) {
+        perror("Could not set socket timeout");
+        close(sockfd);
+        return 1;
+    }
 
 
     int choice;

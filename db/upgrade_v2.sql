@@ -25,9 +25,6 @@ PREPARE alterIfNotExists FROM @preparedStatement;
 EXECUTE alterIfNotExists;
 DEALLOCATE PREPARE alterIfNotExists;
 
--- Cập nhật số dư 500.000 cho các user hiện tại nếu đang là 0 hoặc null
-UPDATE users SET balance = 500000.00 WHERE balance IS NULL OR balance = 0.00;
-
 -- 2. Bảng đơn đặt vé giữ chỗ 10 phút (bookings)
 CREATE TABLE IF NOT EXISTS bookings (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,

@@ -40,6 +40,7 @@ void viewUser(){
     printf("4. View tickets\n");
     printf("5. Logout\n");
     printf("6. Change Password\n");
+    printf("7. Wallet\n");
     printf("---------------------------------------------------\n");
 }
 
@@ -136,7 +137,8 @@ void getSeatID(char *seat_id) {
 void viewTicket() {
     printf("--------------TICKET MENU------------------\n\n");
     printf("1. View ticket details\n");
-    printf("2. Go back\n\n");
+    printf("2. Go back\n");
+    printf("3. Cancel paid order and refund wallet\n\n");
     printf("---------------------------------------------------\n");
 }
 /*----------END TICKET----------*/
@@ -160,7 +162,8 @@ void viewAdmin(){
     printf("1. Show all users\n");
     printf("2. Delete user\n");
     printf("3. Change user role\n");
-    printf("4. Logout\n\n");
+    printf("4. Logout\n");
+    printf("5. Add simulated wallet funds\n\n");
     printf("---------------------------------------------------\n");
 }
 

@@ -1,6 +1,7 @@
 #include "admindialog.h"
 #include <QHeaderView>
 #include <QInputDialog>
+#include <QLineEdit>
 #include <QDebug>
 #include "responsecodes.h"
 
@@ -61,6 +62,8 @@ AdminDialog::AdminDialog(int sockfd, const QString &username, QWidget *parent)
     actionLayout->addWidget(showAllUsersBtn);
     actionLayout->addWidget(deleteUserBtn);
     actionLayout->addWidget(changeRoleBtn);
+    auto *topupButton = new QPushButton("Add Wallet Funds", this);
+    actionLayout->addWidget(topupButton);
     actionLayout->addWidget(refreshBtn);
     
     // Logout button
@@ -80,6 +83,32 @@ AdminDialog::AdminDialog(int sockfd, const QString &username, QWidget *parent)
     connect(deleteUserBtn, &QPushButton::clicked, this, &AdminDialog::onDeleteUserClicked);
     connect(changeRoleBtn, &QPushButton::clicked, this, &AdminDialog::onChangeUserRoleClicked);
     connect(refreshBtn, &QPushButton::clicked, this, &AdminDialog::onRefreshClicked);
+    connect(topupButton, &QPushButton::clicked, this, [this] {
+        const int row = userTable->currentRow();
+        auto *id = row >= 0 ? userTable->item(row, 0) : nullptr;
+        auto *account = row >= 0 ? userTable->item(row, 2) : nullptr;
+        if (!id || !account) {
+            QMessageBox::information(this, "Wallet Top-up", "Select a customer first.");
+            return;
+        }
+        const QString userId = id->text();
+        const QString username = account->text();
+        bool ok = false;
+        const QString amount = QInputDialog::getText(this, "Add simulated funds",
+            QString("Amount (VND) for %1").arg(username), QLineEdit::Normal, {}, &ok).trimmed();
+        if (!ok || amount.isEmpty()) return;
+        const QByteArray message = ("WALLET_TOPUP\r\n" + userId + "\r\n" + amount).toUtf8();
+        MovieResponse reply;
+        const int code = sendMessage(this->sockfd, message.constData()) < 0
+            ? -1 : receive_response(this->sockfd, &reply);
+        if (code == WALLET_TOPUP_SUCCESS) {
+            const char *line = next_response_line(&reply);
+            const QString balance = line ? QString::fromUtf8(line).section('|', 1) : QString();
+            QMessageBox::information(this, "Wallet Top-up", "Funds added. Balance: " + balance + " VND");
+        } else if (!showQtResponseCodeMessage(this, code)) {
+            QMessageBox::warning(this, "Wallet Top-up", "Could not confirm top-up. Check the wallet history before retrying.");
+        }
+    });
     connect(logoutBtn, &QPushButton::clicked, this, &AdminDialog::onLogoutClicked);
     
     // Load users on startup

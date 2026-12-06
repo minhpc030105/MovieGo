@@ -121,15 +121,6 @@ void makeShowSeatMessage(char *showtime_id, char *message) {
     strcat(message, "\r\n");
 }
 
-void makeBookTicketMessage(char *showtime_id, char *seat_id, char *message) {
-    // Client gửi yêu cầu đặt vé
-    strcpy(message, "BOOK_TICKET\r\n");
-    strcat(message, showtime_id);
-    strcat(message, "\r\n");
-    strcat(message, seat_id);
-    strcat(message, "\r\n");
-}
-
 /*----------END BOOK TICKET--------*/
 
 // Manager control

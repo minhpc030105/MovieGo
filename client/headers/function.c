@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 #include "../../lib/socket/socket.h"
@@ -49,6 +50,38 @@ void handleRegister(int sockfd, char *message){
     }
 }
 
+static void show_wallet_response(int sockfd, const char *request, int success) {
+    MovieResponse reply;
+    int result = sendMessage(sockfd, request) < 0 ? -1 : receive_response(sockfd, &reply);
+    if (result != success) {
+        printf("Wallet operation could not be confirmed (%d). Check your balance and history.\n", result);
+        return;
+    }
+    const char *line;
+    while ((line = next_response_line(&reply)) != NULL) puts(line);
+}
+
+static void handle_wallet_menu(int sockfd) {
+    show_wallet_response(sockfd, "WALLET_BALANCE", WALLET_BALANCE_SUCCESS);
+    puts("1. Recent transactions\n2. Withdraw simulated funds\n3. Back");
+    char choice[16];
+    if (!fgets(choice, sizeof(choice), stdin)) return;
+    if (strcmp(choice, "1\n") == 0) {
+        show_wallet_response(sockfd, "VIEW_PAYMENTS", VIEW_PAYMENTS_SUCCESS);
+    } else if (strcmp(choice, "2\n") == 0) {
+        char amount[32], request[64];
+        printf("Amount to withdraw (VND): ");
+        if (!fgets(amount, sizeof(amount), stdin)) return;
+        if (!strchr(amount, '\n')) {
+            clearKeyboardBuffer();
+            return;
+        }
+        amount[strcspn(amount, "\r\n")] = 0;
+        snprintf(request, sizeof(request), "WALLET_WITHDRAW\r\n%s", amount);
+        show_wallet_response(sockfd, request, WALLET_WITHDRAW_SUCCESS);
+    }
+}
+
 void handleRequestUser(int sockfd, char *username, char *message) {
     int user_choice;
     do {
@@ -84,6 +117,9 @@ void handleRequestUser(int sockfd, char *username, char *message) {
                 handleChangePassword(sockfd, username, message);
                 break;
             }
+            case 7:
+                handle_wallet_menu(sockfd);
+                break;
         }
     } while (user_choice != 0);
 }
@@ -117,9 +153,11 @@ void handleBookTicket(int sockfd) {
     do{
         bookTicket();
         printf("Choice: ");
-        scanf("%d", &choose);
+        int read_choice = scanf("%d", &choose);
+        if (read_choice == EOF) return;
         clearKeyboardBuffer();
-        
+        if (read_choice != 1) choose = -1;
+
         switch(choose){
             case 1:{
                 char film_id[255];
@@ -133,7 +171,7 @@ void handleBookTicket(int sockfd) {
                 memset(message, 0, sizeof(message));
                 makeShowFilmMessage(message);
                 sendMessage(sockfd, message);
-                
+
                 MovieResponse reply;
                 int result = receive_response(sockfd, &reply);
                 if (result != FIND_FILM_SUCCESS && result != NO_FILMS) {
@@ -144,21 +182,21 @@ void handleBookTicket(int sockfd) {
                     printf("No films available!\n");
                     break;
                 }
-                
+
                 for (char *row_text; (row_text = next_response_line(&reply)) != NULL;) {
                     printf("%s\n", row_text);
                 }
-                
+
                 printf("Enter film ID: ");
-                fgets(film_id, sizeof(film_id), stdin);
+                if (!fgets(film_id, sizeof(film_id), stdin)) return;
                 film_id[strcspn(film_id, "\n")] = 0;
-                
+
                 // Bước 2: Hiển thị rạp chiếu phim đó
                 printf("\n=== SELECT CINEMA ===\n");
                 memset(message, 0, sizeof(message));
                 makeShowCinemaByFilmMessage(film_id, message);
                 sendMessage(sockfd, message);
-                
+
                 result = receive_response(sockfd, &reply);
                 if (result != BROWSE_THEATER_SUCCESS && result != NO_CINEMAS) {
                     printf("Error loading cinemas!\n");
@@ -168,13 +206,13 @@ void handleBookTicket(int sockfd) {
                     printf("No cinemas available for this film!\n");
                     break;
                 }
-                
+
                 for (char *row_text; (row_text = next_response_line(&reply)) != NULL;) {
                     printf("%s\n", row_text);
                 }
-                
+
                 printf("Enter cinema ID: ");
-                fgets(cinema_id, sizeof(cinema_id), stdin);
+                if (!fgets(cinema_id, sizeof(cinema_id), stdin)) return;
                 cinema_id[strcspn(cinema_id, "\n")] = 0;
 
                 // Bước 3: Hiển thị suất chiếu
@@ -182,7 +220,7 @@ void handleBookTicket(int sockfd) {
                 memset(message, 0, sizeof(message));
                 makeShowTimeByFilmCinemaMessage(film_id, cinema_id, message);
                 sendMessage(sockfd, message);
-                
+
                 result = receive_response(sockfd, &reply);
                 if (result != BROWSE_TIME_SUCCESS && result != NO_SHOWTIMES) {
                     printf("Error loading showtimes!\n");
@@ -192,13 +230,13 @@ void handleBookTicket(int sockfd) {
                     printf("No showtimes available!\n");
                     break;
                 }
-                
+
                 for (char *row_text; (row_text = next_response_line(&reply)) != NULL;) {
                     printf("%s\n", row_text);
                 }
-                
+
                 printf("Enter showtime ID: ");
-                fgets(showtime_id, sizeof(showtime_id), stdin);
+                if (!fgets(showtime_id, sizeof(showtime_id), stdin)) return;
                 showtime_id[strcspn(showtime_id, "\n")] = 0;
 
                 // Bước 4: Hiển thị ghế trống
@@ -206,13 +244,13 @@ void handleBookTicket(int sockfd) {
                 memset(message, 0, sizeof(message));
                 makeShowSeatMessage(showtime_id, message);
                 sendMessage(sockfd, message);
-                
+
                 result = receive_response(sockfd, &reply);
                 if (result == INVALID_REQUEST || result == INVALID_SHOWTIME) {
                     printf("Invalid showtime!\n");
                     break;
                 }
-                if (result == NO_SEATS || result == NO_SEATS_AVAILABLE) {   /* 3010: the server sends NO_SEATS for an empty room */
+                if (result == NO_SEATS_AVAILABLE || result == NO_SEATS) {
                     printf("No seats available!\n");
                     break;
                 }
@@ -220,41 +258,115 @@ void handleBookTicket(int sockfd) {
                     printf("Error loading seats!\n");
                     break;
                 }
-                
-                int seat_available = 0;
+
+                const char *available_ids[MAX_RESP_BUF_SIZE / 16];
+                size_t available_count = 0;
 
                 for (char *row_text; (row_text = next_response_line(&reply)) != NULL;) {
                     if (strncmp(row_text, "SEAT|", 5) == 0) {
                         char *context = NULL;
-                        char *seat_id = strtok_r(row_text + 5, "|", &context);
+                        char *id = strtok_r(row_text + 5, "|", &context);
                         char *seat_name = strtok_r(NULL, "|", &context);
-                        char *seat_state = strtok_r(NULL, "|", &context);
-                        /* SEAT|id|A-1|STATE: only AVAILABLE seats can be chosen (HELD/BOOKED are skipped) */
-                        if (seat_id && seat_name && seat_state && strcmp(seat_state, "AVAILABLE") == 0) {
-                            seat_available = 1;
-                            printf("ID: %-4s  Seat: %s\n", seat_id, seat_name);
+                        char *state = strtok_r(NULL, "|", &context);
+                        if (id && seat_name && state && strcmp(state, "AVAILABLE") == 0) {
+                            printf("ID: %-4s  Seat: %s\n", id, seat_name);
+                            available_ids[available_count++] = id;
                         }
                     }
                 }
-                if (!seat_available) {
+                if (!available_count) {
                     printf("No seats available!\n");
                     break;
                 }
-                printf("Enter seat ID: ");
-                fgets(seat_id, sizeof(seat_id), stdin);
-                seat_id[strcspn(seat_id, "\n")] = 0;
-
-                // Bước 5: Đặt vé
-                memset(message, 0, sizeof(message));
-                makeBookTicketMessage(showtime_id, seat_id, message);
-                sendMessage(sockfd, message);
-
-                result = receive_response(sockfd, &reply);
-                if (result == BOOK_TICKET_SUCCESS) {
-                    printf("\nBOOK TICKET SUCCESS!\n");
+                printf("Enter 1 to 10 available seat IDs, separated by commas: ");
+                if (!fgets(seat_id, sizeof(seat_id), stdin)) return;
+                if (!strchr(seat_id, '\n') && !feof(stdin)) {
+                    clearKeyboardBuffer();
+                    puts("Seat list is too long.");
+                    break;
                 }
-                else if (result == BOOK_TICKET_FAIL) {
-                    printf("\nBOOK TICKET FAILED! (Seat already booked or system error)\n");
+                seat_id[strcspn(seat_id, "\r\n")] = 0;
+                const char *selected[10];
+                size_t count = 0;
+                char seat_list[sizeof(seat_id)];
+                strcpy(seat_list, seat_id);
+                char *remaining = seat_list;
+                bool valid = true;
+                while (remaining && count < sizeof(selected) / sizeof(selected[0])) {
+                    char *id = strsep(&remaining, ",");
+                    size_t i = 0;
+                    while (i < available_count && strcmp(id, available_ids[i]) != 0) i++;
+                    if (i == available_count) {
+                        valid = false;
+                        break;
+                    }
+                    size_t duplicate = 0;
+                    while (duplicate < count && strcmp(id, selected[duplicate]) != 0) duplicate++;
+                    if (duplicate < count) {
+                        valid = false;
+                        break;
+                    }
+                    selected[count++] = id;
+                }
+                if (!valid || remaining || !count) {
+                    puts("Choose 1 to 10 distinct available seats.");
+                    break;
+                }
+                snprintf(message, sizeof(message), "BOOK_TICKETS\r\n%s\r\n%s", showtime_id, seat_id);
+                if (sendMessage(sockfd, message) < 0) return;
+                result = receive_response(sockfd, &reply);
+                if (result != BOOK_TICKETS_SUCCESS) {
+                    if (result == SEAT_TAKEN) puts("One or more seats were just taken. Choose again.");
+                    else printf("Could not hold seats (%d).\n", result);
+                    break;
+                }
+
+                unsigned long long booking_id;
+                char total[32], expires_at[32];
+                const char *booking = next_response_line(&reply);
+                if (!booking || sscanf(booking, "BOOKING|%llu|PENDING|%31[^|]|%31[^|]",
+                                       &booking_id, total, expires_at) != 3) {
+                    puts("Invalid booking confirmation from server.");
+                    break;
+                }
+                printf("Booking %llu total: %s. Hold expires at %s (server time).\n",
+                       booking_id, total, expires_at);
+                char confirm[16];
+                for (;;) {
+                    printf("Pay with wallet [y] or cancel booking [n]: ");
+                    if (!fgets(confirm, sizeof(confirm), stdin)) {
+                        strcpy(confirm, "n");
+                        break;
+                    }
+                    if (!strchr(confirm, '\n') && !feof(stdin)) {
+                        clearKeyboardBuffer();
+                        continue;
+                    }
+                    confirm[strcspn(confirm, "\r\n")] = 0;
+                    if (strcmp(confirm, "y") == 0 || strcmp(confirm, "n") == 0) break;
+                }
+                bool pay = confirm[0] == 'y';
+                snprintf(message, sizeof(message), "%s\r\n%llu",
+                         pay ? "PAY_BOOKING" : "CANCEL_BOOKING", booking_id);
+                if (sendMessage(sockfd, message) < 0) return;
+                result = receive_response(sockfd, &reply);
+                if (result == PAY_BOOKING_SUCCESS) {
+                    puts("Payment successful. Your tickets are ready.");
+                } else if (result == CANCEL_BOOKING_SUCCESS) {
+                    puts("Booking cancelled. Seats released.");
+                } else if (result == NOT_ENOUGH_BALANCE) {
+                    puts("Insufficient wallet balance.");
+                    snprintf(message, sizeof(message), "CANCEL_BOOKING\r\n%llu", booking_id);
+                    if (sendMessage(sockfd, message) < 0) return;
+                    result = receive_response(sockfd, &reply);
+                    if (result == CANCEL_BOOKING_SUCCESS) puts("Booking cancelled. Seats released.");
+                    else printf("Could not cancel booking (%d).\n", result);
+                } else if (result == BOOKING_EXPIRED) {
+                    puts("The seat hold has expired or was cancelled.");
+                } else if (result == PAY_ALREADY_DONE) {
+                    puts("This booking was already paid.");
+                } else {
+                    printf("Could not complete booking %llu (%d).\n", booking_id, result);
                 }
                 break;
             }
@@ -503,6 +615,21 @@ void handleViewTickets(int sockfd, char *username) {
         case 2: {
             choice = 0;
             break;
+        }
+        case 3: {
+            char ticket_id[32], confirm[16], request[64];
+            printf("Ticket ID from the order to cancel: ");
+            if (!fgets(ticket_id, sizeof(ticket_id), stdin)) return;
+            if (!strchr(ticket_id, '\n')) {
+                clearKeyboardBuffer();
+                break;
+            }
+            ticket_id[strcspn(ticket_id, "\r\n")] = 0;
+            printf("Cancel all seats in the order and refund the payment? [y/N] ");
+            if (!fgets(confirm, sizeof(confirm), stdin) || strcmp(confirm, "y\n") != 0) break;
+            snprintf(request, sizeof(request), "REFUND_BOOKING\r\n%s", ticket_id);
+            show_wallet_response(sockfd, request, REFUND_BOOKING_SUCCESS);
+            return;
         }
         default:
             printf("Invalid choice!\n");
@@ -886,6 +1013,26 @@ void handleRequestAdmin(int sockfd, char *username, char *message){
             case 4: {
                 handleLogout(sockfd, message);
                 admin_choice = 0;
+                break;
+            }
+            case 5: {
+                char id[32], amount[32], request[96];
+                printf("Customer ID: ");
+                if (!fgets(id, sizeof(id), stdin)) return;
+                if (!strchr(id, '\n')) {
+                    clearKeyboardBuffer();
+                    break;
+                }
+                printf("Simulated top-up amount (VND): ");
+                if (!fgets(amount, sizeof(amount), stdin)) return;
+                if (!strchr(amount, '\n')) {
+                    clearKeyboardBuffer();
+                    break;
+                }
+                id[strcspn(id, "\r\n")] = 0;
+                amount[strcspn(amount, "\r\n")] = 0;
+                snprintf(request, sizeof(request), "WALLET_TOPUP\r\n%s\r\n%s", id, amount);
+                show_wallet_response(sockfd, request, WALLET_TOPUP_SUCCESS);
                 break;
             }
             default: {

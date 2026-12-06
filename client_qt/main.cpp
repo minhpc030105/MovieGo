@@ -47,6 +47,11 @@ int main(int argc, char *argv[])
         return 1;
     }
 
+    if (set_client_socket_timeout(sockfd) < 0) {
+        QMessageBox::critical(nullptr, "Error", "Could not set socket timeout.");
+        close(sockfd);
+        return 1;
+    }
     // Create and show main window
     MainWindow window(sockfd);
     window.show();

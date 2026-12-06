@@ -166,38 +166,6 @@ int handle_book_tickets(Session *session, const char *payload, char *resp_buf, s
     return code;
 }
 
-/* ---------------------------------------------------------------------------
- * BOOK_TICKET (single seat, immediate ticket, no wallet): kept ONLY so the week 6
- * clients and tests keep working. Same lock, same connection rule and same
- * availability test as BOOK_TICKETS, so it can never take a seat that is held.
- * Remove it from command_table once the clients use BOOK_TICKETS.
- * ------------------------------------------------------------------------- */
-int handle_book_ticket(Session *session, const char *payload, char *resp_buf, size_t buf_size) {
-    (void)resp_buf;
-    (void)buf_size;
-    Fields fields;
-    if (!read_fields(payload, "ii", &fields)) return INVALID_REQUEST;
-    unsigned long long showtime_id = strtoull(fields.value[0], NULL, 10);
-    unsigned long long seat_id = strtoull(fields.value[1], NULL, 10);
-
-    if (!showtime_lock(showtime_id)) return SERVER_BUSY;
-    int code = SERVER_BUSY;
-    MYSQL *db = booking_db_acquire();
-    if (db) {
-        code = BOOK_TICKET_FAIL;
-        if (seat_is_unavailable(db, showtime_id, seat_id) == 0 &&
-            stmt_execute(db,
-                "INSERT INTO tickets (user_id, showtime_id, seat_id) "
-                "SELECT ?, st.id, s.id FROM showtimes st JOIN seats s ON s.room_id = st.room_id "
-                "WHERE st.id = ? AND s.id = ?",
-                "uuu", session->user_id, showtime_id, seat_id) == 1)
-            code = BOOK_TICKET_SUCCESS;
-        booking_db_release(db);   /* a single autocommit statement: nothing is left open */
-    }
-    showtime_unlock(showtime_id);
-    return code;
-}
-
 int handle_view_tickets(Session *session, const char *payload, char *resp_buf, size_t buf_size) {
     if (*payload) return INVALID_REQUEST;
     static const char *VT_SQL =

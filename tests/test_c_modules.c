@@ -36,7 +36,9 @@ int main(void) {
     }
 
     /* Thu ket noi voi thong tin mac dinh */
-    if (!mysql_real_connect(conn, "127.0.0.1", "root", "123456", "booking", 0, getenv("MYSQL_UNIX_PORT"), 0)) {
+    const char *socket_path = getenv("MYSQL_UNIX_PORT");
+    const char *host = socket_path ? "localhost" : "127.0.0.1";
+    if (!mysql_real_connect(conn, host, "root", "123456", "booking", 0, socket_path, 0)) {
         printf("(!) Khong the ket noi toi MySQL Server cuc bo (%s).\n", mysql_error(conn));
         printf("    -> Kiem tra tinh an toan va fallback khi khong co CSDL:\n");
         unsigned long long uid = 0;

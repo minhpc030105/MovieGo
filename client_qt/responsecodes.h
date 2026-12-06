@@ -47,6 +47,16 @@ inline bool showQtResponseCodeMessage(QWidget *parent, int result)
     case BOOKING_NOT_PENDING:
         QMessageBox::warning(parent, "Booking Closed", "This booking is no longer pending.");
         return true;
+    case INVALID_WALLET_AMOUNT:
+        QMessageBox::warning(parent, "Invalid Amount", "Enter a positive amount with at most two decimal places.");
+        return true;
+    case WALLET_TOPUP_REJECTED:
+        QMessageBox::warning(parent, "Top-up Rejected", "Check the customer account and wallet limit.");
+        return true;
+    case REFUND_NOT_ALLOWED:
+        QMessageBox::warning(parent, "Refund Unavailable",
+                             "Only paid wallet bookings can be refunded, at least two hours before the showtime.");
+        return true;
     default:
         return false;
     }

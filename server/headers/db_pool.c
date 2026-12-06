@@ -39,6 +39,15 @@ static DBPool g_pool = {
     .db = {0}
 };
 
+static MYSQL *init_connection(void) {
+    MYSQL *conn = mysql_init(NULL);
+    if (conn && mysql_options(conn, MYSQL_INIT_COMMAND, "SET SESSION innodb_lock_wait_timeout = 5") != 0) {
+        mysql_close(conn);
+        return NULL;
+    }
+    return conn;
+}
+
 static void get_timeout_timespec(unsigned int timeout_ms, struct timespec *ts) {
 #if defined(CLOCK_REALTIME)
     clock_gettime(CLOCK_REALTIME, ts);
@@ -91,7 +100,7 @@ int db_pool_init(const char *host, const char *user, const char *pass, const cha
     strncpy(g_pool.db, db, sizeof(g_pool.db) - 1);
 
     for (int i = 0; i < pool_size; i++) {
-        MYSQL *conn = mysql_init(NULL);
+        MYSQL *conn = init_connection();
         if (conn == NULL) {
             fprintf(stderr, "db_pool_init error: mysql_init failed at index %d\n", i);
             /* Thu hồi các kết nối đã tạo trước đó */
@@ -195,7 +204,7 @@ MYSQL* db_pool_acquire(unsigned int timeout_ms) {
     }
 
     if (need_reconnect) {
-        MYSQL *new_conn = mysql_init(NULL);
+        MYSQL *new_conn = init_connection();
         if (new_conn != NULL) {
             if (mysql_real_connect(new_conn, g_pool.host, g_pool.user, g_pool.pass, g_pool.db, 0, getenv("MYSQL_UNIX_PORT"), CLIENT_FOUND_ROWS) != NULL) {
                 conn = new_conn;

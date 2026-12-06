@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import os
 import getpass
+import hashlib
 import socket
 import struct
 import subprocess
@@ -136,9 +137,11 @@ def exercise(port, sql, client):
         assert request(alice, "SEARCH_FILM_BY_TITLE", "Firs")[0] == "1073"
         assert request(alice, "ADD_FILM", "Third", "1", "90") == ["3029"]
         assert request(alice, "SHOW_SEATS", "1") == ["1080", "SEAT|1|A-1|AVAILABLE"]
-        assert request(alice, "BOOK_TICKET", "1", "1") == ["1200"]
+        hold = request(alice, "BOOK_TICKETS", "1", "1")
+        assert hold[0] == "1210"
+        assert request(alice, "PAY_BOOKING", hold[1].split("|")[1])[0] == "1220"
         assert request(alice, "VIEW_TICKET_DETAIL", "1")[1] == "=== TICKET DETAIL ==="
-        assert request(alice, "BOOK_TICKET", "1", "") == ["3018"]
+        assert request(alice, "BOOK_TICKETS", "1", "") == ["3018"]
         alice.sendall(frame("X" * 65536))
         assert response(alice) == ["3018"]
         assert request(alice, "LOGOUT") == ["1030"]
@@ -236,8 +239,12 @@ def main():
 
             sql((ROOT / "db/booking.sql").read_text())
             cli.append("booking")
-            sql("INSERT INTO users(name,username,password,role_id) VALUES "
-                "('Alice','alice','pw',2),('Manager','manager','pw',1),('Admin','admin','pw',0);"
+            salt = "0123456789abcdef0123456789abcdef"
+            password = hashlib.pbkdf2_hmac("sha256", b"pw", salt.encode(), 10000).hex()
+            sql("INSERT INTO users(name,username,password,salt,role_id) VALUES "
+                f"('Alice','alice','{password}','{salt}',2),"
+                f"('Manager','manager','{password}','{salt}',1),"
+                f"('Admin','admin','{password}','{salt}',0);"
                 "INSERT INTO categories(name) VALUES ('Drama');"
                 "INSERT INTO films(title,category_id,show_time) VALUES ('First',1,90),('Second',1,90);"
                 "INSERT INTO cinemas(name,address) VALUES ('Cinema','Street');"

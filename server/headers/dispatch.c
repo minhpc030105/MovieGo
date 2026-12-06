@@ -32,10 +32,14 @@ static const struct {
     {"SHOW_CINEMA_BY_FILM", CUSTOMER, handle_film_cinemas},
     {"SHOW_TIME_BY_FILM_CINEMA", CUSTOMER, handle_film_showtimes},
     {"SHOW_SEATS", CUSTOMER, handle_show_seats},
-    {"BOOK_TICKET", CUSTOMER | OWN_DB, handle_book_ticket},
     {"BOOK_TICKETS", CUSTOMER | OWN_DB, handle_book_tickets},
     {"PAY_BOOKING", CUSTOMER | OWN_DB, handle_pay_booking},
     {"CANCEL_BOOKING", CUSTOMER | OWN_DB, handle_cancel_booking},
+    {"REFUND_BOOKING", CUSTOMER | OWN_DB, handle_refund_booking},
+    {"WALLET_BALANCE", CUSTOMER, handle_wallet_balance},
+    {"VIEW_PAYMENTS", CUSTOMER, handle_view_payments},
+    {"WALLET_TOPUP", ADMIN, handle_wallet_topup},
+    {"WALLET_WITHDRAW", CUSTOMER, handle_wallet_withdraw},
     {"SEARCH_FILM_BY_TITLE", BROWSE, handle_search_films},
     {"ADD_FILM", MANAGER, handle_add_film},
     {"VIEW_TICKETS", CUSTOMER, handle_view_tickets},
@@ -81,6 +85,7 @@ static int check_access(Session *session, unsigned roles, Handler *handler) {
 }
 
 static int route(Session *session, char *name, const char *payload, char *body, size_t size) {
+    if (strcmp(name, "PING") == 0) return *payload ? INVALID_REQUEST : PONG;
     for (size_t i = 0; i < sizeof(command_table) / sizeof(command_table[0]); i++) {
         if (strcmp(name, command_table[i].name) != 0) continue;
         unsigned flags = command_table[i].roles;

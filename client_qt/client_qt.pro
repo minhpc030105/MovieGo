@@ -10,6 +10,8 @@ CONFIG += c++11
 
 TARGET = client_qt
 TEMPLATE = app
+SOURCES += walletdialog.cpp
+HEADERS += walletdialog.h
 
 SOURCES += \
     main.cpp \

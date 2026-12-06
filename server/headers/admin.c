@@ -1,4 +1,4 @@
-#include "data.h"
+#include "booking_common.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -29,7 +29,9 @@ int handle_delete_user(Session *session, const char *payload, char *resp_buf, si
     (void)buf_size;
     Fields fields;
     if (!read_fields(payload, "i", &fields)) return INVALID_REQUEST;
-    int affected = stmt_execute(session->db, "DELETE FROM users WHERE id=?", "s", fields.value[0]);
+    int affected = stmt_execute(session->db,
+        "DELETE FROM users WHERE id=? AND NOT EXISTS (SELECT 1 FROM tickets WHERE user_id=?)",
+        "ss", fields.value[0], fields.value[0]);
     return affected == 1 ? DELETE_USER_SUCCESS : DELETE_USER_FAIL;
 }
 
@@ -130,17 +132,22 @@ int handle_add_showtime(Session *session, const char *payload, char *resp_buf, s
         return INVALID_CINEMA_ID;
     }
 
-    int room_cinema_id = 0;
-    if (stmt_get_int(session->db, &room_cinema_id, "SELECT cinema_id FROM rooms WHERE id=? AND status='ACTIVE'", "s", room) != 0) {
-        return INVALID_ROOM_ID;
-    }
-    if (room_cinema_id != atoi(cinema)) {
-        return ROOM_NOT_BELONG_CINEMA;
-    }
-
     char end[32];
     if (stmt_get_string(session->db, end, sizeof(end), "SELECT DATE_ADD(?,INTERVAL ? MINUTE)", "si", start, minutes) != 0 || !end[0]) {
         return INVALID_DATETIME_FORMAT;
+    }
+
+    MYSQL *db = session->db;
+    if (!tx_begin(db)) return DB_QUERY_ERROR;
+    int room_cinema_id = 0;
+    if (stmt_get_int(db, &room_cinema_id,
+        "SELECT cinema_id FROM rooms WHERE id=? AND status='ACTIVE' FOR UPDATE", "s", room) != 0) {
+        tx_rollback(db);
+        return INVALID_ROOM_ID;
+    }
+    if (room_cinema_id != atoi(cinema)) {
+        tx_rollback(db);
+        return ROOM_NOT_BELONG_CINEMA;
     }
 
     int no_conflict = 0;
@@ -148,11 +155,14 @@ int handle_add_showtime(Session *session, const char *payload, char *resp_buf, s
         "SELECT NOT EXISTS (SELECT 1 FROM showtimes WHERE room_id=? "
         "AND end_time>DATE_SUB(?,INTERVAL 15 MINUTE) AND start_time<DATE_ADD(?,INTERVAL 15 MINUTE))",
         "sss", room, start, end) != 0 || !no_conflict) {
+        tx_rollback(db);
         return SCHEDULING_CONFLICT;
     }
 
     int affected = stmt_execute(session->db,
         "INSERT INTO showtimes(film_id,room_id,start_time,end_time) VALUES(?,?,?,?)",
         "ssss", film, room, start, end);
-    return affected == 1 ? ADD_SHOWTIME_SUCCESS : ADD_SHOWTIME_FAIL;
+    if (affected == 1 && tx_commit(db)) return ADD_SHOWTIME_SUCCESS;
+    tx_rollback(db);
+    return ADD_SHOWTIME_FAIL;
 }

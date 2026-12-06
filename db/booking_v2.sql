@@ -153,7 +153,7 @@ CREATE TABLE wallet_transactions (
     user_id BIGINT UNSIGNED NOT NULL,
     booking_id BIGINT UNSIGNED NULL,
     amount DECIMAL(12,2) NOT NULL,
-    type ENUM('PAYMENT', 'REFUND', 'TOPUP') NOT NULL,
+    type ENUM('PAYMENT', 'REFUND', 'TOPUP', 'WITHDRAW') NOT NULL,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id)
 ) ENGINE=InnoDB;

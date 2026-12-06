@@ -42,7 +42,7 @@ private:
     void finishBooking(const QString &message);
     void showBookingError(int code, const QString &fallback);
     void updateSelectedSeatsLabel();
-    void toggleSeatSelection(const QString &seatLabel);
+    void toggleSeatSelection(const QString &seatId);
     
     int sockfd;
     bool requestInProgress = false;
@@ -80,6 +80,7 @@ private:
 
     QWidget *bookingPage;
     QLabel *bookingLabel;
+    QLabel *walletBalanceLabel;
     QLabel *countdownLabel;
     QTimer *countdownTimer;
     QElapsedTimer bookingClock;

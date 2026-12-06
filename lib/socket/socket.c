@@ -5,6 +5,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
+
+int set_client_socket_timeout(int fd) {
+    struct timeval timeout = {.tv_sec = MOVIEGO_CLIENT_TIMEOUT_SECONDS};
+    if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) < 0) return -1;
+    return setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+}
 
 int send_all(int fd, const void *data, size_t length) {
     const char *cursor = data;
@@ -60,7 +67,10 @@ char *next_response_line(MovieResponse *response) {
 
 int receive_response(int fd, MovieResponse *response) {
     response->next = NULL;
-    if (recv_frame(fd, response->text, sizeof(response->text)) < 0) return -1;
+    if (recv_frame(fd, response->text, sizeof(response->text)) < 0) {
+        shutdown(fd, SHUT_RDWR);
+        return -1;
+    }
     response->next = response->text;
     char *code = next_response_line(response);
     if (strlen(code) != 4 || strspn(code, "0123456789") != 4) return -1;

@@ -33,6 +33,7 @@ ViewTicketsDialog::ViewTicketsDialog(int sockfd, const QString &username, QWidge
     
     ticketsTable->horizontalHeader()->setStretchLastSection(true);
     ticketsTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    ticketsTable->setSelectionMode(QAbstractItemView::SingleSelection);
     ticketsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     ticketsTable->setAlternatingRowColors(true);
     
@@ -48,11 +49,15 @@ ViewTicketsDialog::ViewTicketsDialog(int sockfd, const QString &username, QWidge
     QHBoxLayout *btnLayout = new QHBoxLayout();
     refreshBtn = new QPushButton("Refresh", this);
     closeBtn = new QPushButton("Close", this);
+    auto *refundButton = new QPushButton("Cancel and Refund Order", this);
+    refundButton->setMinimumHeight(35);
+    refundButton->setEnabled(false);
     
     refreshBtn->setMinimumHeight(35);
     closeBtn->setMinimumHeight(35);
     
     btnLayout->addWidget(refreshBtn);
+    btnLayout->addWidget(refundButton);
     btnLayout->addWidget(closeBtn);
     
     // Add to main layout
@@ -65,6 +70,23 @@ ViewTicketsDialog::ViewTicketsDialog(int sockfd, const QString &username, QWidge
     connect(refreshBtn, &QPushButton::clicked, this, &ViewTicketsDialog::onRefreshClicked);
     connect(closeBtn, &QPushButton::clicked, this, &ViewTicketsDialog::onCloseClicked);
     connect(ticketsTable, &QTableWidget::cellDoubleClicked, this, &ViewTicketsDialog::onTicketDoubleClicked);
+    connect(ticketsTable, &QTableWidget::itemSelectionChanged, this, [this, refundButton] {
+        refundButton->setEnabled(!ticketsTable->selectedItems().isEmpty());
+    });
+    connect(refundButton, &QPushButton::clicked, this, [this] {
+        auto *id = ticketsTable->item(ticketsTable->currentRow(), 0);
+        if (!id) return;
+        const auto message = QByteArray("REFUND_BOOKING\r\n") + id->text().toUtf8();
+        if (QMessageBox::question(this, "Cancel Paid Order",
+            "Cancel every seat in this order and return the payment to your wallet?") != QMessageBox::Yes) return;
+        const int code = sendMessage(this->sockfd, message.constData()) < 0 ? -1 : recvResult(this->sockfd);
+        if (code == REFUND_BOOKING_SUCCESS) {
+            loadTickets();
+            QMessageBox::information(this, "Order Refunded", "The seats were released and the payment was returned to your wallet.");
+        } else if (!showQtResponseCodeMessage(this, code)) {
+            statusLabel->setText("Could not confirm the refund. Refresh before retrying.");
+        }
+    });
     
     // Load tickets initially
     loadTickets();

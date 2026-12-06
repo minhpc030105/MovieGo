@@ -143,7 +143,7 @@ def main():
     check("paid_status", pstatus == "PAID" and ptotal == total2)
     check("pay_twice_no_second_charge", me.ask("PAY_BOOKING", str(booking2)) == ["3033"])
     check("seat_booked_after_pay", seat_states(me.ask("SHOW_SEATS", str(args.showtime)))[d] == "BOOKED")
-    check("old_book_ticket_cannot_take_booked_seat", me.ask("BOOK_TICKET", str(args.showtime), str(d)) == ["2200"])
+    check("legacy_booking_is_disabled", me.ask("BOOK_TICKET", str(args.showtime), str(d)) == ["3018"])
     check("pay_unknown_booking", me.ask("PAY_BOOKING", "999999999") == ["3036"])
     check("balance_not_negative", balance_after >= 0)
     me.close()

@@ -6,6 +6,7 @@
 #include "searchfilmdialog.h"
 #include "bookticketdialog.h"
 #include "viewticketsdialog.h"
+#include "walletdialog.h"
 #include "admindialog.h"
 #include "managerdialog.h"
 #include "responsecodes.h"
@@ -77,6 +78,8 @@ MainWindow::MainWindow(int sockfd, QWidget *parent)
     searchFilmBtn = new QPushButton("Search Film", userPage);
     bookTicketBtn = new QPushButton("Book Ticket", userPage);
     viewTicketsBtn = new QPushButton("View My Tickets", userPage);
+    auto *walletBtn = new QPushButton("Wallet", userPage);
+    walletBtn->setMinimumHeight(40);
     changePasswordBtn = new QPushButton("Change Password", userPage);
     logoutBtn = new QPushButton("Logout", userPage);
     
@@ -94,6 +97,7 @@ MainWindow::MainWindow(int sockfd, QWidget *parent)
     userLayout->addWidget(searchFilmBtn);
     userLayout->addWidget(bookTicketBtn);
     userLayout->addWidget(viewTicketsBtn);
+    userLayout->addWidget(walletBtn);
     userLayout->addWidget(changePasswordBtn);
     userLayout->addWidget(logoutBtn);
     userLayout->addStretch();
@@ -115,6 +119,10 @@ MainWindow::MainWindow(int sockfd, QWidget *parent)
     connect(searchFilmBtn, &QPushButton::clicked, this, &MainWindow::onSearchFilmClicked);
     connect(bookTicketBtn, &QPushButton::clicked, this, &MainWindow::onBookTicketClicked);
     connect(viewTicketsBtn, &QPushButton::clicked, this, &MainWindow::onViewTicketsClicked);
+    connect(walletBtn, &QPushButton::clicked, this, [this] {
+        WalletDialog dialog(this->sockfd, this);
+        dialog.exec();
+    });
 
     pingTimer->setInterval(60000);
     connect(pingTimer, &QTimer::timeout, this, &MainWindow::onPingTimeout);

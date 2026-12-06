@@ -76,8 +76,6 @@
 /*----------BOOK TICKET--------*/
 #define CHOOSE_CHAIR_SUCCESS      1090
 #define CHOOSE_CHAIR_FAIL         2091
-#define BOOK_TICKET_SUCCESS       1200
-#define BOOK_TICKET_FAIL          2200
 /*----------END BOOK TICKET--------*/
 
 
@@ -121,3 +119,12 @@
 #define BOOK_TICKETS_SUCCESS      1210
 #define PAY_BOOKING_SUCCESS       1220
 #define CANCEL_BOOKING_SUCCESS    1230
+#define PONG                      1240
+#define WALLET_BALANCE_SUCCESS    1250
+#define VIEW_PAYMENTS_SUCCESS     1251
+#define WALLET_TOPUP_SUCCESS      1252
+#define WALLET_WITHDRAW_SUCCESS   1253
+#define REFUND_BOOKING_SUCCESS    1254
+#define INVALID_WALLET_AMOUNT     3039
+#define REFUND_NOT_ALLOWED        3040
+#define WALLET_TOPUP_REJECTED      3041

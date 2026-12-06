@@ -12,9 +12,22 @@ static int booking_status(MYSQL *db, unsigned long long booking_id, unsigned lon
         "SELECT status FROM bookings WHERE id = ? AND user_id = ?", "uu", booking_id, user_id);
 }
 
+static bool lock_showtime_row(MYSQL *db, unsigned long long showtime) {
+    StmtRows *rows = stmt_select(db, "SELECT id FROM showtimes WHERE id = ? FOR UPDATE", "u", showtime);
+    if (!rows) return false;
+    bool found = rows->count == 1;
+    free_stmt_rows(rows);
+    return found;
+}
+
 static int pay_in_transaction(MYSQL *db, Session *session, unsigned long long booking_id,
+                              unsigned long long showtime,
                               char *resp_buf, size_t buf_size) {
     if (!tx_begin(db)) return DB_QUERY_ERROR;
+    if (!lock_showtime_row(db, showtime)) {
+        tx_rollback(db);
+        return DB_QUERY_ERROR;
+    }
 
     /* 1. Conditional update: only a PENDING, unexpired booking of THIS user can be paid.
      *    The user_id condition closes the IDOR hole (paying someone else's order). */
@@ -133,7 +146,7 @@ int handle_pay_booking(Session *session, const char *payload, char *resp_buf, si
     int code = SERVER_BUSY;
     db = booking_db_acquire();
     if (db) {
-        code = pay_in_transaction(db, session, booking_id, resp_buf, buf_size);
+        code = pay_in_transaction(db, session, booking_id, (unsigned long long)showtime_id, resp_buf, buf_size);
         booking_db_release(db);
     }
     showtime_unlock((unsigned long long)showtime_id);
@@ -167,5 +180,164 @@ int handle_cancel_booking(Session *session, const char *payload, char *resp_buf,
         code = DB_QUERY_ERROR;
     }
     booking_db_release(db);
+    return code;
+}
+
+static int write_balance(MYSQL *db, unsigned long long user_id, char *resp_buf, size_t buf_size) {
+    char balance[32];
+    if (stmt_get_string(db, balance, sizeof(balance), "SELECT balance FROM users WHERE id = ?",
+                        "u", user_id) != 0) return DB_QUERY_ERROR;
+    ResponseBody body = {resp_buf, buf_size, 0};
+    return append_line(&body, "BALANCE|%s", balance) ? WALLET_BALANCE_SUCCESS : RESPONSE_TOO_LARGE;
+}
+
+int handle_wallet_balance(Session *session, const char *payload, char *resp_buf, size_t buf_size) {
+    if (*payload) return INVALID_REQUEST;
+    return write_balance(session->db, session->user_id, resp_buf, buf_size);
+}
+
+int handle_view_payments(Session *session, const char *payload, char *resp_buf, size_t buf_size) {
+    Fields fields;
+    unsigned long long before = 0;
+    if (*payload) {
+        if (!read_fields(payload, "i", &fields)) return INVALID_REQUEST;
+        before = strtoull(fields.value[0], NULL, 10);
+    }
+    StmtRows *rows = stmt_select(session->db,
+        "SELECT id, type, amount, COALESCE(booking_id, 0), created_at FROM wallet_transactions "
+        "WHERE user_id = ? AND (? = 0 OR id < ?) ORDER BY id DESC LIMIT 100",
+        "uuu", session->user_id, before, before);
+    if (!rows) return DB_QUERY_ERROR;
+    ResponseBody body = {resp_buf, buf_size, 0};
+    int code = VIEW_PAYMENTS_SUCCESS;
+    for (int i = 0; i < rows->count; i++) {
+        char **row = rows->data[i];
+        if (!append_line(&body, "TX|%s|%s|%s|%s|%s", row[0], row[1], row[2], row[3], row[4])) {
+            code = RESPONSE_TOO_LARGE;
+            break;
+        }
+    }
+    free_stmt_rows(rows);
+    return code;
+}
+
+static bool valid_amount(const char *amount) {
+    size_t digits = strspn(amount, "0123456789");
+    if (!digits || digits > 10) return false;
+    if (amount[digits]) {
+        const char *fraction = amount + digits + 1;
+        size_t length = strlen(fraction);
+        if (amount[digits] != '.' || length < 1 || length > 2 ||
+            strspn(fraction, "0123456789") != length) return false;
+    }
+    return strpbrk(amount, "123456789") != NULL;
+}
+
+static int finish_wallet_write(MYSQL *db, unsigned long long user_id, int success,
+                               char *resp_buf, size_t buf_size) {
+    int code = write_balance(db, user_id, resp_buf, buf_size);
+    if (code == WALLET_BALANCE_SUCCESS) {
+        if (tx_commit(db)) return success;
+        code = DB_QUERY_ERROR;
+    }
+    tx_rollback(db);
+    return code;
+}
+
+static int change_wallet(MYSQL *db, unsigned long long user_id, const char *amount, bool topup,
+                         char *resp_buf, size_t buf_size) {
+    if (!valid_amount(amount)) return INVALID_WALLET_AMOUNT;
+    if (!tx_begin(db)) return DB_QUERY_ERROR;
+    const char *update = topup
+        ? "UPDATE users SET balance = balance + CAST(? AS DECIMAL(12,2)) "
+          "WHERE id = ? AND role_id = 2 AND balance <= 9999999999.99 - CAST(? AS DECIMAL(12,2))"
+        : "UPDATE users SET balance = balance - CAST(? AS DECIMAL(12,2)) "
+          "WHERE id = ? AND balance >= CAST(? AS DECIMAL(12,2))";
+    int changed = stmt_execute(db, update, "sus", amount, user_id, amount);
+    if (changed != 1) {
+        tx_rollback(db);
+        if (changed < 0) return DB_QUERY_ERROR;
+        return topup ? WALLET_TOPUP_REJECTED : NOT_ENOUGH_BALANCE;
+    }
+    if (stmt_execute(db, "INSERT INTO wallet_transactions (user_id, amount, type) "
+                         "VALUES (?, CAST(? AS DECIMAL(12,2)), ?)",
+                     "uss", user_id, amount, topup ? "TOPUP" : "WITHDRAW") != 1) {
+        tx_rollback(db);
+        return DB_QUERY_ERROR;
+    }
+    return finish_wallet_write(db, user_id, topup ? WALLET_TOPUP_SUCCESS : WALLET_WITHDRAW_SUCCESS,
+                               resp_buf, buf_size);
+}
+
+int handle_wallet_topup(Session *session, const char *payload, char *resp_buf, size_t buf_size) {
+    Fields fields;
+    if (!read_fields(payload, "is", &fields)) return INVALID_REQUEST;
+    return change_wallet(session->db, strtoull(fields.value[0], NULL, 10), fields.value[1], true,
+                         resp_buf, buf_size);
+}
+
+int handle_wallet_withdraw(Session *session, const char *payload, char *resp_buf, size_t buf_size) {
+    Fields fields;
+    if (!read_fields(payload, "s", &fields)) return INVALID_REQUEST;
+    return change_wallet(session->db, session->user_id, fields.value[0], false, resp_buf, buf_size);
+}
+
+static int refund_in_transaction(MYSQL *db, unsigned long long user_id, unsigned long long booking,
+                                 unsigned long long showtime, char *resp_buf, size_t buf_size) {
+    if (!tx_begin(db)) return DB_QUERY_ERROR;
+    if (!lock_showtime_row(db, showtime)) {
+        tx_rollback(db);
+        return DB_QUERY_ERROR;
+    }
+    int changed = stmt_execute(db,
+        "UPDATE bookings b JOIN showtimes st ON st.id = b.showtime_id SET b.status = 'CANCELLED' "
+        "WHERE b.id = ? AND b.user_id = ? AND b.status = 'PAID' "
+        "AND st.start_time >= DATE_ADD(NOW(), INTERVAL 2 HOUR)",
+        "uu", booking, user_id);
+    if (changed != 1) {
+        tx_rollback(db);
+        return changed < 0 ? DB_QUERY_ERROR : REFUND_NOT_ALLOWED;
+    }
+    if (stmt_execute(db,
+            "UPDATE users u JOIN bookings b ON b.user_id = u.id SET u.balance = u.balance + b.total_amount "
+            "WHERE b.id = ? AND u.balance <= 9999999999.99 - b.total_amount", "u", booking) != 1 ||
+        stmt_execute(db, "DELETE FROM tickets WHERE booking_id = ?", "u", booking) < 1 ||
+        stmt_execute(db, "INSERT INTO wallet_transactions (user_id, booking_id, amount, type) "
+                         "SELECT user_id, id, total_amount, 'REFUND' FROM bookings WHERE id = ?",
+                     "u", booking) != 1) {
+        tx_rollback(db);
+        return DB_QUERY_ERROR;
+    }
+    return finish_wallet_write(db, user_id, REFUND_BOOKING_SUCCESS, resp_buf, buf_size);
+}
+
+/* A ticket identifies the paid order. All its seats and the original debit are refunded together. */
+int handle_refund_booking(Session *session, const char *payload, char *resp_buf, size_t buf_size) {
+    Fields fields;
+    if (!read_fields(payload, "i", &fields)) return INVALID_REQUEST;
+    unsigned long long ticket = strtoull(fields.value[0], NULL, 10);
+    MYSQL *db = booking_db_acquire();
+    if (!db) return SERVER_BUSY;
+    StmtRows *rows = stmt_select(db,
+        "SELECT booking_id, showtime_id FROM tickets WHERE id = ? AND user_id = ? AND booking_id IS NOT NULL",
+        "uu", ticket, session->user_id);
+    booking_db_release(db);
+    if (!rows) return DB_QUERY_ERROR;
+    if (!rows->count) {
+        free_stmt_rows(rows);
+        return REFUND_NOT_ALLOWED;
+    }
+    unsigned long long booking = strtoull(rows->data[0][0], NULL, 10);
+    unsigned long long showtime = strtoull(rows->data[0][1], NULL, 10);
+    free_stmt_rows(rows);
+
+    if (!showtime_lock(showtime)) return SERVER_BUSY;
+    int code = SERVER_BUSY;
+    db = booking_db_acquire();
+    if (db) {
+        code = refund_in_transaction(db, session->user_id, booking, showtime, resp_buf, buf_size);
+        booking_db_release(db);
+    }
+    showtime_unlock(showtime);
     return code;
 }
