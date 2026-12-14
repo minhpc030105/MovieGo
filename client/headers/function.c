@@ -54,7 +54,12 @@ static void show_wallet_response(int sockfd, const char *request, int success) {
     MovieResponse reply;
     int result = sendMessage(sockfd, request) < 0 ? -1 : receive_response(sockfd, &reply);
     if (result != success) {
-        printf("Wallet operation could not be confirmed (%d). Check your balance and history.\n", result);
+        if (result == NOT_ENOUGH_BALANCE) puts("Insufficient wallet balance.");
+        else if (result == INVALID_WALLET_AMOUNT) puts("Invalid amount. Enter a positive number with at most 2 decimal places.");
+        else if (result == REFUND_NOT_ALLOWED) puts("Refund unavailable (must be a paid wallet booking at least 2 hours before showtime).");
+        else if (result == WALLET_TOPUP_REJECTED) puts("Top-up rejected (check customer account and wallet limit).");
+        else if (result == SERVER_BUSY) puts("Server is busy. Please try again shortly.");
+        else printf("Wallet operation could not be confirmed (%d). Check your balance and history.\n", result);
         return;
     }
     const char *line;
@@ -126,9 +131,16 @@ void handleRequestUser(int sockfd, char *username, char *message) {
 
 void handleLogout(int sockfd, char *message){
     makeLogoutMessage(message);
-    sendMessage(sockfd, message);
-    recvResult(sockfd);
-    printf("You have been successfully logged out!!\n");
+    if (sendMessage(sockfd, message) < 0) {
+        printf("Failed to send logout request!\n");
+        return;
+    }
+    int result = recvResult(sockfd);
+    if (result == LOGOUT_SUCCESS) {
+        printf("You have been successfully logged out!!\n");
+    } else {
+        printf("Logout failed (result %d).\n", result);
+    }
 }
 
 void handleChangePassword(int sockfd, char *username, char *message){
@@ -317,6 +329,10 @@ void handleBookTicket(int sockfd) {
                 result = receive_response(sockfd, &reply);
                 if (result != BOOK_TICKETS_SUCCESS) {
                     if (result == SEAT_TAKEN) puts("One or more seats were just taken. Choose again.");
+                    else if (result == TOO_MANY_PENDING_BOOKINGS) puts("You have too many pending bookings. Pay or cancel one first.");
+                    else if (result == INVALID_SHOWTIME) puts("Showtime is invalid or has already started.");
+                    else if (result == INVALID_SEAT_LIST) puts("Invalid seat list. Refresh seats and try again.");
+                    else if (result == SERVER_BUSY) puts("Server is busy. Please try again shortly.");
                     else printf("Could not hold seats (%d).\n", result);
                     break;
                 }

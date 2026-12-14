@@ -7,11 +7,6 @@
 #define MAX_PARAMS 32
 #define MAX_COL_BUFFER 2048
 
-bool escape_field(MYSQL *db, const char *input, EscapedField *out) {
-    size_t n = strlen(input);
-    return n <= FIELD_LIMIT && mysql_real_escape_string(db, out->text, input, n) < sizeof(out->text);
-}
-
 void free_stmt_rows(StmtRows *rows) {
     if (!rows) return;
     if (rows->data) {
@@ -230,7 +225,7 @@ int stmt_get_int(MYSQL *db, int *out_val, const char *sql, const char *types, ..
     out_bind.buffer = &val;
     out_bind.is_null = &is_null;
 
-    if (mysql_stmt_bind_result(stmt, &out_bind) != 0 || mysql_stmt_fetch(stmt) != 0) {
+    if (mysql_stmt_bind_result(stmt, &out_bind) != 0 || mysql_stmt_fetch(stmt) != 0 || is_null) {
         mysql_stmt_close(stmt);
         return -1;
     }
@@ -277,7 +272,7 @@ int stmt_get_string(MYSQL *db, char *out_buf, size_t buf_size, const char *sql, 
     out_bind.length = &len;
     out_bind.is_null = &is_null;
 
-    if (mysql_stmt_bind_result(stmt, &out_bind) != 0 || mysql_stmt_fetch(stmt) != 0) {
+    if (mysql_stmt_bind_result(stmt, &out_bind) != 0 || mysql_stmt_fetch(stmt) != 0 || is_null) {
         mysql_stmt_close(stmt);
         return -1;
     }
@@ -287,27 +282,4 @@ int stmt_get_string(MYSQL *db, char *out_buf, size_t buf_size, const char *sql, 
 
     mysql_stmt_close(stmt);
     return 0;
-}
-
-/* Các hàm tương thích ngược (khi cần) */
-static bool run_query(MYSQL *db, const char *format, va_list args) {
-    char sql[4096];
-    int n = vsnprintf(sql, sizeof(sql), format, args);
-    return n >= 0 && (size_t)n < sizeof(sql) && mysql_real_query(db, sql, (size_t)n) == 0;
-}
-
-MYSQL_RES *select_rows(MYSQL *db, const char *format, ...) {
-    va_list args;
-    va_start(args, format);
-    bool ok = run_query(db, format, args);
-    va_end(args);
-    return ok ? mysql_store_result(db) : NULL;
-}
-
-bool execute_update(MYSQL *db, const char *format, ...) {
-    va_list args;
-    va_start(args, format);
-    bool ok = run_query(db, format, args);
-    va_end(args);
-    return ok;
 }

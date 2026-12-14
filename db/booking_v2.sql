@@ -112,6 +112,8 @@ CREATE TABLE bookings (
 
 -- Chỉ mục tối ưu cho truy vấn đơn PENDING còn hạn (Điểm 1 Hybrid Plan)
 CREATE INDEX idx_bookings_hold ON bookings(showtime_id, status, expires_at);
+-- Chỉ mục tối ưu cho luồng sweeper quét đơn PENDING hết hạn
+CREATE INDEX idx_bookings_sweeper ON bookings(status, expires_at);
 
 -- -----------------------------------------------------------------------------
 -- 9. BẢNG BOOKING_SEATS (Chi tiết ghế trong đơn đặt, 1-10 ghế)

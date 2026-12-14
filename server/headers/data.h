@@ -19,12 +19,6 @@ typedef bool mysql_bind_bool_t;
 
 #define FIELD_LIMIT 255
 
-typedef struct EscapedField {
-    char text[FIELD_LIMIT * 2 + 1];
-} EscapedField;
-
-bool escape_field(MYSQL *db, const char *input, EscapedField *out);
-
 /* Cấu trúc chứa kết quả truy vấn từ MySQL Prepared Statements */
 typedef struct StmtRows {
     int count;
@@ -64,9 +58,5 @@ int stmt_get_int(MYSQL *db, int *out_val, const char *sql, const char *types, ..
  * @return 0 nếu tìm thấy (ghi vào out_buf), -1 nếu lỗi
  */
 int stmt_get_string(MYSQL *db, char *out_buf, size_t buf_size, const char *sql, const char *types, ...);
-
-/* Các hàm phụ trợ tương thích ngược */
-MYSQL_RES *select_rows(MYSQL *db, const char *format, ...);
-bool execute_update(MYSQL *db, const char *format, ...);
 
 #endif /* MOVIEGO_DATA_H */

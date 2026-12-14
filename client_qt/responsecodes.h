@@ -57,6 +57,10 @@ inline bool showQtResponseCodeMessage(QWidget *parent, int result)
         QMessageBox::warning(parent, "Refund Unavailable",
                              "Only paid wallet bookings can be refunded, at least two hours before the showtime.");
         return true;
+    case TOO_MANY_PENDING_BOOKINGS:
+        QMessageBox::warning(parent, "Too Many Pending Bookings",
+                             "You have reached the maximum number of active pending holds. Pay or cancel an existing booking first.");
+        return true;
     default:
         return false;
     }

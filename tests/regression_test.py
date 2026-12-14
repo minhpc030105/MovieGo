@@ -202,6 +202,7 @@ def main():
         ("Login valid", login_valid),
         ("Login invalid", lambda: guest_request("2011", "LOGIN", f"regression-{uuid4().hex}", "invalid")),
         ("Logout", logout),
+        ("Ping keepalive", lambda: user_request("1240", "PING")),
         ("View films", lambda: user_request("1073", "SHOW_FILMS", empty="3008", pattern=r"[0-9]+\. .*")),
         ("View showtimes", lambda: user_request("1072", "SHOW_PREMIERED_TIME", empty="3006",
                                               pattern=r"[0-9]{2}:[0-9]{2} - [0-9]{2}:[0-9]{2}")),

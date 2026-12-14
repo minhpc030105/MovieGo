@@ -91,19 +91,85 @@ def check_wallet(connect, accounts, showtime, admin_password, near_showtime):
     print("PASS wallet permissions, top-up, withdrawal, ledger and single refund of a two-seat order")
 
 
-def check_load(connect, accounts, showtime, other_showtime):
+def check_security_and_rules(connect, accounts, showtime, manager_password, admin_password, past_showtime):
+    customer, manager, admin = [connect() for _ in range(3)]
+    try:
+        # 1. SQL injection probes over TCP
+        assert customer.login("' OR '1'='1", "' OR '1'='1") == ["2011"]
+        assert customer.login("admin' -- ", "anything") == ["2011"]
+
+        assert customer.login(accounts[0], "w8-test") == ["1010"]
+        assert manager.login("manager", manager_password) == ["1011"]
+        assert admin.login("admin", admin_password) == ["1012"]
+
+        # 2. PING keepalive
+        assert customer.ask("PING") == ["1240"]
+        assert customer.ask("PING", "extra") == ["3018"]
+
+        # 3. SQL injection in search query must not leak all rows or crash
+        sqli_search = customer.ask("SEARCH_FILM_BY_TITLE", "' OR '1'='1")
+        assert sqli_search == ["2072"], sqli_search
+
+        # 4. Role authorization / privilege escalation checks
+        assert customer.ask("SHOW_ALL_USERS") == ["3029"]
+        assert customer.ask("DELETE_USER", "1") == ["3029"]
+        assert customer.ask("ADD_FILM", "Hacked", "1", "90") == ["3029"]
+        assert customer.ask("ADD_SHOWTIME", "1", "1", "1", "2030-01-02 10:00:00") == ["3029"]
+        assert manager.ask("SHOW_ALL_USERS") == ["3029"]
+        assert manager.ask("WALLET_TOPUP", "3", "100") == ["3029"]
+        assert admin.ask("WALLET_BALANCE") == ["3029"]
+
+        # 5. Admin cannot delete own account
+        users = admin.ask("SHOW_ALL_USERS")
+        assert users[0] == "1300"
+        admin_id = next(row.split("|")[0] for row in users[1:] if row.split("|")[2] == "admin")
+        assert admin.ask("DELETE_USER", admin_id) == ["2301"]
+
+        # 6. Manager scheduling conflict check (seed showtime 1: room 1 at 2027-01-15 09:00:00)
+        assert manager.ask("ADD_SHOWTIME", "1", "1", "1", "2027-01-15 09:30:00") == ["3027"]
+
+        # 7. Max active PENDING bookings per user (3 holds allowed, 4th rejected with 3042)
+        seats = free_seats(customer, showtime)[:4]
+        assert len(seats) == 4
+        holds = []
+        for s in seats[:3]:
+            reply = customer.ask("BOOK_TICKETS", showtime, str(s))
+            assert reply[0] == "1210", reply
+            holds.append(parse_booking(reply[1])[0])
+        assert customer.ask("BOOK_TICKETS", showtime, str(seats[3])) == ["3042"]
+        assert customer.ask("CANCEL_BOOKING", str(holds.pop())) == ["1230"]
+        reply = customer.ask("BOOK_TICKETS", showtime, str(seats[3]))
+        assert reply[0] == "1210", reply
+        holds.append(parse_booking(reply[1])[0])
+        for b in holds:
+            assert customer.ask("CANCEL_BOOKING", str(b)) == ["1230"]
+
+        # 8. Past showtime cannot be booked
+        if past_showtime:
+            past_seats = free_seats(customer, past_showtime)
+            assert past_seats, "past showtime has no seats"
+            assert customer.ask("BOOK_TICKETS", past_showtime, str(past_seats[0])) == ["3019"]
+            print("PASS past showtime booking rejected with 3019")
+    finally:
+        for client in (customer, manager, admin):
+            client.close()
+    print("PASS security (SQLi, RBAC), PING, admin/manager constraints, and pending hold limit")
+
+
+def check_load(connect, accounts, showtime, other_showtime, side_count):
     count = len(accounts)
-    contested = count // 2
+    side = min(side_count, count - 1)
+    contested = count - side
     with connect().peer as peer:
         assert request(peer, "LOGIN", accounts[0], "w8-test") == ["1010"]
         hot = next(seat for seat, state in seat_states(request(peer, "SHOW_SEATS", showtime)).items()
                    if state == "AVAILABLE")
         other = [seat for seat, state in seat_states(request(peer, "SHOW_SEATS", other_showtime)).items()
                  if state == "AVAILABLE"]
-        assert len(other) >= count - contested, "Not enough distinct available seats on the second showtime"
+        assert len(other) >= side, f"Not enough distinct available seats on showtime {other_showtime} (need {side}, have {len(other)})"
         assert request(peer, "LOGOUT") == ["1030"]
 
-    start = threading.Barrier(count, timeout=35)
+    start = threading.Barrier(count, timeout=60)
 
     def customer(i, username):
         client = connect()
@@ -133,10 +199,10 @@ def check_load(connect, accounts, showtime, other_showtime):
         futures = [pool.submit(customer, i, name) for i, name in enumerate(accounts)]
         results = [future.result() for future in futures]
     tickets = [ticket for ticket in results if ticket is not None]
-    assert len(tickets) == len(set(tickets)) == count - contested + 1
+    assert len(tickets) == len(set(tickets)) == side + 1
     elapsed = time.monotonic() - started
-    print(f"PASS {count}/{count} clients in {elapsed:.2f}s: {len(tickets)} paid, "
-          f"{count - len(tickets)} SEAT_TAKEN, zero unexpected responses")
+    print(f"PASS {count}/{count} clients ({contested} hot + {side} side) in {elapsed:.2f}s: "
+          f"{len(tickets)} paid, {count - len(tickets)} SEAT_TAKEN, zero unexpected responses")
 
 
 def main():
@@ -146,20 +212,28 @@ def main():
     parser.add_argument("--showtime", default="1")
     parser.add_argument("--other-showtime", default="4")
     parser.add_argument("--near-showtime", help="Optional test showtime starting in less than two hours")
+    parser.add_argument("--past-showtime", help="Optional test showtime whose start_time is in the past")
+    parser.add_argument("--clients", type=int, default=100, help="Concurrent load clients (e.g. 100, 500, 1000)")
+    parser.add_argument("--side", type=int, default=50, help="Side clients booking distinct seats on other-showtime")
+    parser.add_argument("--timeout", type=float, default=60.0)
+    parser.add_argument("--manager-password", default=os.getenv("MOVIEGO_TEST_MANAGER_PASSWORD", "123456"))
     parser.add_argument("--admin-password", default=os.getenv("MOVIEGO_TEST_ADMIN_PASSWORD", "123456"))
     args = parser.parse_args()
     assert args.showtime != args.other_showtime
+    assert args.clients >= 2
 
     def connect():
-        return Client(args.host, args.port, 35)
+        return Client(args.host, args.port, args.timeout)
 
     prefix = "w8" + uuid4().hex[:8]
-    accounts = [f"{prefix}{i:03d}" for i in range(102)]
+    accounts = [f"{prefix}{i:04d}" for i in range(args.clients + 2)]
     with connect().peer as peer:
         for name in accounts:
             assert request(peer, "REGISTER", name, name, "w8-test") == ["1020"]
+    check_security_and_rules(connect, accounts[:2], args.showtime,
+                             args.manager_password, args.admin_password, args.past_showtime)
     check_wallet(connect, accounts[:2], args.showtime, args.admin_password, args.near_showtime)
-    check_load(connect, accounts[2:], args.showtime, args.other_showtime)
+    check_load(connect, accounts[2:], args.showtime, args.other_showtime, args.side)
 
 
 if __name__ == "__main__":

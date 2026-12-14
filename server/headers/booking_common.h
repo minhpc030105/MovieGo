@@ -7,6 +7,7 @@
 
 #define HOLD_MINUTES 10                 /* seat hold time; used in the SQL via HOLD_MINUTES_STR */
 #define HOLD_MINUTES_STR "10"
+#define MAX_PENDING_BOOKINGS_PER_USER 3 /* max active unexpired PENDING holds per customer */
 
 /*
  * Booking handlers borrow their OWN connection (the dispatcher does not, see the

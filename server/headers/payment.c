@@ -7,9 +7,19 @@
  * The status flip PENDING -> PAID is the idempotency key: no extra token or table is
  * needed, a repeated PAY_BOOKING cannot charge twice. */
 
+/* Lookup booking status owned by user_id.
+ * Returns 0 on match (writing status), 1 if not found / not owned, -1 on DB error. */
 static int booking_status(MYSQL *db, unsigned long long booking_id, unsigned long long user_id, char status[16]) {
-    return stmt_get_string(db, status, 16,
+    StmtRows *rows = stmt_select(db,
         "SELECT status FROM bookings WHERE id = ? AND user_id = ?", "uu", booking_id, user_id);
+    if (!rows) return -1;
+    if (rows->count == 0) {
+        free_stmt_rows(rows);
+        return 1;
+    }
+    snprintf(status, 16, "%s", rows->data[0][0]);
+    free_stmt_rows(rows);
+    return 0;
 }
 
 static bool lock_showtime_row(MYSQL *db, unsigned long long showtime) {
@@ -41,9 +51,10 @@ static int pay_in_transaction(MYSQL *db, Session *session, unsigned long long bo
     }
     if (n == 0) {
         char status[16] = "";
-        int found = booking_status(db, booking_id, session->user_id, status);
+        int st = booking_status(db, booking_id, session->user_id, status);
         tx_rollback(db);
-        if (found != 0) return BOOKING_NOT_FOUND;
+        if (st < 0) return DB_QUERY_ERROR;
+        if (st > 0) return BOOKING_NOT_FOUND;
         if (strcmp(status, "PAID") == 0) return PAY_ALREADY_DONE;   /* no second charge */
         return BOOKING_EXPIRED;                                     /* expired hold or cancelled */
     }
@@ -136,26 +147,31 @@ int handle_pay_booking(Session *session, const char *payload, char *resp_buf, si
      * the same showtime never interleave inside this process. */
     MYSQL *db = booking_db_acquire();
     if (!db) return SERVER_BUSY;
-    int showtime_id = 0;
-    int found = stmt_get_int(db, &showtime_id,
+    StmtRows *peek = stmt_select(db,
         "SELECT showtime_id FROM bookings WHERE id = ? AND user_id = ?", "uu", booking_id, session->user_id);
     booking_db_release(db);
-    if (found != 0) return BOOKING_NOT_FOUND;
+    if (!peek) return DB_QUERY_ERROR;
+    if (peek->count == 0) {
+        free_stmt_rows(peek);
+        return BOOKING_NOT_FOUND;
+    }
+    unsigned long long showtime_id = strtoull(peek->data[0][0], NULL, 10);
+    free_stmt_rows(peek);
 
-    if (!showtime_lock((unsigned long long)showtime_id)) return SERVER_BUSY;
+    if (!showtime_lock(showtime_id)) return SERVER_BUSY;
     int code = SERVER_BUSY;
     db = booking_db_acquire();
     if (db) {
-        code = pay_in_transaction(db, session, booking_id, (unsigned long long)showtime_id, resp_buf, buf_size);
+        code = pay_in_transaction(db, session, booking_id, showtime_id, resp_buf, buf_size);
         booking_db_release(db);
     }
-    showtime_unlock((unsigned long long)showtime_id);
+    showtime_unlock(showtime_id);
     return code;
 }
 
-/* CANCEL_BOOKING CRLF booking_id : release the seats of an unpaid booking now.
- * Success 1230. Errors 3036 not found, 3038 already paid or already cancelled.
- * Cancelling a PAID ticket (refund) is the separate week 8 feature.
+/* CANCEL_BOOKING CRLF booking_id : release the seats of an unpaid booking immediately.
+ * Success 1230. Errors 3036 not found / not yours, 3038 already paid or already cancelled,
+ * 3031 server busy, 3022 database error. Cancelling a PAID booking uses REFUND_BOOKING.
  * One conditional UPDATE, so no showtime lock is needed: freeing seats cannot create a
  * double booking, and a race with PAY_BOOKING is decided by the row lock on the booking. */
 int handle_cancel_booking(Session *session, const char *payload, char *resp_buf, size_t buf_size) {
@@ -175,7 +191,10 @@ int handle_cancel_booking(Session *session, const char *payload, char *resp_buf,
         code = CANCEL_BOOKING_SUCCESS;
     } else if (n == 0) {
         char status[16] = "";
-        code = booking_status(db, booking_id, session->user_id, status) == 0 ? BOOKING_NOT_PENDING : BOOKING_NOT_FOUND;
+        int st = booking_status(db, booking_id, session->user_id, status);
+        if (st < 0) code = DB_QUERY_ERROR;
+        else if (st > 0) code = BOOKING_NOT_FOUND;
+        else code = BOOKING_NOT_PENDING;
     } else {
         code = DB_QUERY_ERROR;
     }
@@ -311,7 +330,10 @@ static int refund_in_transaction(MYSQL *db, unsigned long long user_id, unsigned
     return finish_wallet_write(db, user_id, REFUND_BOOKING_SUCCESS, resp_buf, buf_size);
 }
 
-/* A ticket identifies the paid order. All its seats and the original debit are refunded together. */
+/* REFUND_BOOKING CRLF ticket_id : cancel a PAID booking and refund its total_amount to wallet.
+ * Allowed only for the ticket owner when the showtime starts at least 2 hours from NOW().
+ * Deletes all tickets of the order (freeing UNIQUE(showtime_id, seat_id)) and logs REFUND.
+ * Success 1254 + BALANCE|balance. Errors 3040 not eligible / too late, 3031 busy, 3022 DB error. */
 int handle_refund_booking(Session *session, const char *payload, char *resp_buf, size_t buf_size) {
     Fields fields;
     if (!read_fields(payload, "i", &fields)) return INVALID_REQUEST;

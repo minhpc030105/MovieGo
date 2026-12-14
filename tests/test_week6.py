@@ -127,6 +127,8 @@ def exercise(port, sql, client):
         alice.sendall(frame("SHOW_FILMS") + frame("SHOW_ALL_USERS"))
         assert response(alice) == ["1073", "1. First", "2. Second"]
         assert response(alice) == ["3029"]
+        assert request(alice, "PING") == ["1240"]
+        assert request(alice, "PING", "extra") == ["3018"]
         assert request(alice, "VIEW_TICKETS") == ["3013"]
         assert request(alice, "SHOW_CINEMA_BY_FILM", "1") == ["1071", "1. Cinema"]
         assert request(alice, "SHOW_TIME_BY_FILM_CINEMA", "1", "1")[0] == "1072"
@@ -256,6 +258,7 @@ def main():
             cli.append("-p123456")
             sql((ROOT / "db/upgrade_v2.sql").read_text())
             sql((ROOT / "db/upgrade_week7.sql").read_text())
+            sql((ROOT / "db/upgrade_week8.sql").read_text())
             with socket.socket() as probe:
                 probe.bind(("127.0.0.1", 0))
                 port = probe.getsockname()[1]

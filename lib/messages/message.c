@@ -123,20 +123,6 @@ void makeShowSeatMessage(char *showtime_id, char *message) {
 
 /*----------END BOOK TICKET--------*/
 
-// Manager control
-
-void makeAnnounceFilmMessage(char *film_id, char *cinema_id, char *premiered_time_id, char *date, char *message) {
-    strcpy(message, "POST_FILM\r\n");
-    strcat(message, film_id);
-    strcat(message, "\r\n");
-    strcat(message, cinema_id);
-    strcat(message, "\r\n");
-    strcat(message, premiered_time_id);
-    strcat(message, "\r\n");
-    strcat(message, date);
-    strcat(message, "\r\n");
-} 
-
 /*----------VIEW TICKET--------*/
 
 void makeViewTicketsMessage(char *message) {

@@ -20,7 +20,6 @@ void makeShowFilmMessage(char *message);
 void makeShowCinemaByFilmMessage(char *film_id, char *message);
 void makeShowTimeByFilmCinemaMessage(char *film_id, char *cinema_id, char *message);
 void makeShowSeatMessage(char *showtime_id, char *message);
-void makeAnnounceFilmMessage(char *film_id, char *cinema_id, char *premiered_time_id, char *date, char *message);
 void makeViewTicketsMessage(char *message);
 void makeViewTicketDetailMessage(char *ticket_id, char *message);
 void makeShowRoomsByCinemaMessage(char *cinema_id, char *message);

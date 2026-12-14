@@ -29,9 +29,13 @@ int handle_delete_user(Session *session, const char *payload, char *resp_buf, si
     (void)buf_size;
     Fields fields;
     if (!read_fields(payload, "i", &fields)) return INVALID_REQUEST;
+    unsigned long long target_id = strtoull(fields.value[0], NULL, 10);
+    if (target_id == session->user_id) return DELETE_USER_FAIL;
     int affected = stmt_execute(session->db,
-        "DELETE FROM users WHERE id=? AND NOT EXISTS (SELECT 1 FROM tickets WHERE user_id=?)",
-        "ss", fields.value[0], fields.value[0]);
+        "DELETE FROM users WHERE id=? "
+        "AND NOT EXISTS (SELECT 1 FROM tickets WHERE user_id=?) "
+        "AND NOT EXISTS (SELECT 1 FROM bookings WHERE user_id=?)",
+        "uuu", target_id, target_id, target_id);
     return affected == 1 ? DELETE_USER_SUCCESS : DELETE_USER_FAIL;
 }
 
@@ -67,8 +71,10 @@ int handle_cinema_rooms(Session *session, const char *payload, char *resp_buf, s
     const char *cinema = fields.value[0];
 
     int cinema_count = 0;
-    if (stmt_get_int(session->db, &cinema_count, "SELECT COUNT(*) FROM cinemas WHERE id=?", "s", cinema) != 0 ||
-        cinema_count == 0) {
+    if (stmt_get_int(session->db, &cinema_count, "SELECT COUNT(*) FROM cinemas WHERE id=?", "s", cinema) != 0) {
+        return DB_QUERY_ERROR;
+    }
+    if (cinema_count == 0) {
         return INVALID_CINEMA;
     }
 

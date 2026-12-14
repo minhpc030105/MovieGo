@@ -34,7 +34,7 @@ Console và Qt dùng `receive_response` để đọc đủ khung, kiểm tra dò
 
 Cột lỗi ở từng lệnh liệt kê các mã nghiệp vụ. Lỗi chung gồm `3018` (lệnh/cú pháp sai), `3028` (chưa đăng nhập hoặc mất phiên), `3029` (vai trò/trạng thái không cho phép), `3022` (lỗi tra lại vai trò) và `3030` (body danh sách/chi tiết quá lớn). Quyền được xét trước khi handler kiểm tra số và kiểu tham số. Các ví dụ là payload; ký hiệu `\r\n` biểu thị hai byte phân cách.
 
-Console có đường gửi cho cả 26 lệnh. Qt dùng cùng thư viện khung, gửi các lệnh tài khoản, duyệt/tìm/đặt/xem vé và quản lý từ các dialog tương ứng.
+Console và Qt dùng chung thư viện khung; server hiện hỗ trợ 34 lệnh (gồm `PING` và nhóm ví/hoàn tiền). Qt gửi các lệnh tài khoản, duyệt/tìm/đặt/xem vé, ví và quản trị từ các dialog tương ứng.
 
 Dòng chi tiết phim dùng chung mẫu `ID: id | Title: title | Category: category | Show_time: minutes minutes`, trong đó `minutes` đầu là giá trị số.
 
@@ -77,6 +77,16 @@ Dòng chi tiết phim dùng chung mẫu `ID: id | Title: title | Category: categ
 - **Success response** 1030, sau đó EOF.
 - **Error response** Chỉ mã lỗi chung.
 - **Example** `EXIT`.
+
+### PING
+
+- **Request** `PING` không tham số.
+- **Parameters** —.
+- **Required authentication** Tùy chọn.
+- **Required role** Mọi vai trò hoặc khách.
+- **Success response** 1240 (`PONG`), không mượn kết nối CSDL.
+- **Error response** 3018 nếu kèm tham số.
+- **Example** `PING`.
 
 ### CHANGE_PASSWORD
 
@@ -195,7 +205,7 @@ Dòng chi tiết phim dùng chung mẫu `ID: id | Title: title | Category: categ
 - **Required authentication** Có.
 - **Required role** User.
 - **Success response** 1210 + một dòng `BOOKING|booking_id|PENDING|total_amount|expires_at|seat_ids`. Giữ ghế 10 phút. `total_amount` do server tính từ `showtimes.price`, client không gửi giá.
-- **Error response** 3037 danh sách ghế sai định dạng hoặc ghế không thuộc phòng của suất, 3019 không có suất, 3032 có ít nhất một ghế đã bán hoặc đang bị giữ (từ chối CẢ đơn, không giữ ghế nào), 3031 server bận, 3022 lỗi CSDL.
+- **Error response** 3037 danh sách ghế sai định dạng hoặc ghế không thuộc phòng của suất, 3019 không có suất hoặc suất đã bắt đầu chiếu, 3042 vượt quá giới hạn đơn PENDING còn hạn của một người dùng (tối đa 3 đơn), 3032 có ít nhất một ghế đã bán hoặc đang bị giữ (từ chối CẢ đơn, không giữ ghế nào), 3031 server bận, 3022 lỗi CSDL.
 - **Example** `BOOK_TICKETS\r\n1\r\n12,13,14`.
 - **Ghi chú** Các yêu cầu cùng suất chiếu được xếp hàng trong server (khóa theo suất chiếu, chờ tối đa 30 giây) và KHÔNG giữ kết nối CSDL trong lúc chờ; suất chiếu khác không bị ảnh hưởng.
 
@@ -216,7 +226,7 @@ Dòng chi tiết phim dùng chung mẫu `ID: id | Title: title | Category: categ
 - **Required authentication** Có.
 - **Required role** User.
 - **Success response** 1230, đơn PENDING chuyển CANCELLED, ghế được nhả ngay.
-- **Error response** 3036 không có đơn hoặc không phải của người gọi, 3038 đơn đã thanh toán hoặc đã hủy (hoàn tiền vé đã mua là việc của tuần 8), 3031 server bận, 3022 lỗi CSDL.
+- **Error response** 3036 không có đơn hoặc không phải của người gọi, 3038 đơn đã thanh toán hoặc đã hủy (để hủy vé đã thanh toán và hoàn tiền, dùng `REFUND_BOOKING`), 3031 server bận, 3022 lỗi CSDL.
 - **Example** `CANCEL_BOOKING\r\n5`.
 
 ### Ví giả lập và hoàn tiền
@@ -379,8 +389,8 @@ Tên mã từ `lib/resultCodes.h`. Cột **Used by** dựa trên dispatcher và 
 | 3006 | `NO_SHOWTIMES` | SHOW_PREMIERED_TIME, SHOW_TIME_BY_FILM_CINEMA |
 | 3007 | `CANT_LOAD_FILMS` | SHOW_FILMS |
 | 3008 | `NO_FILMS` | SHOW_FILMS |
-| 3009 | `CANT_LOAD_SEATS` | Chưa phát qua handler đang chạy |
-| 3010 | `NO_SEATS` | Chưa phát qua handler đang chạy |
+| 3009 | `CANT_LOAD_SEATS` | SHOW_SEATS |
+| 3010 | `NO_SEATS` | SHOW_SEATS |
 | 3011 | `CANT_LOAD_ROOMS` | Chưa phát qua handler đang chạy |
 | 3012 | `NO_ROOMS` | SHOW_ROOMS_BY_CINEMA |
 | 3013 | `NO_TICKETS` | VIEW_TICKETS |
@@ -396,6 +406,12 @@ Tên mã từ `lib/resultCodes.h`. Cột **Used by** dựa trên dispatcher và 
 | 1210 | `BOOK_TICKETS_SUCCESS` | BOOK_TICKETS |
 | 1220 | `PAY_BOOKING_SUCCESS` | PAY_BOOKING |
 | 1230 | `CANCEL_BOOKING_SUCCESS` | CANCEL_BOOKING |
+| 1240 | `PONG` | PING |
+| 1250 | `WALLET_BALANCE_SUCCESS` | WALLET_BALANCE |
+| 1251 | `VIEW_PAYMENTS_SUCCESS` | VIEW_PAYMENTS |
+| 1252 | `WALLET_TOPUP_SUCCESS` | WALLET_TOPUP |
+| 1253 | `WALLET_WITHDRAW_SUCCESS` | WALLET_WITHDRAW |
+| 1254 | `REFUND_BOOKING_SUCCESS` | REFUND_BOOKING |
 | 3021 | `INVALID_FILM_ID` | ADD_SHOWTIME |
 | 3022 | `DB_QUERY_ERROR` | LOGIN, SHOW_ROOMS_BY_CINEMA, ADD_SHOWTIME, refresh_role |
 | 3023 | `INVALID_CINEMA_ID` | ADD_SHOWTIME |
@@ -422,22 +438,27 @@ Tên mã từ `lib/resultCodes.h`. Cột **Used by** dựa trên dispatcher và 
 | 3036 | `BOOKING_NOT_FOUND` | PAY_BOOKING, CANCEL_BOOKING |
 | 3037 | `INVALID_SEAT_LIST` | BOOK_TICKETS |
 | 3038 | `BOOKING_NOT_PENDING` | CANCEL_BOOKING |
+| 3039 | `INVALID_WALLET_AMOUNT` | WALLET_TOPUP, WALLET_WITHDRAW |
+| 3040 | `REFUND_NOT_ALLOWED` | REFUND_BOOKING |
+| 3041 | `WALLET_TOPUP_REJECTED` | WALLET_TOPUP |
+| 3042 | `TOO_MANY_PENDING_BOOKINGS` | BOOK_TICKETS |
 
 ## 8. Security / Session Rules
 
 - Lệnh đã biết cần đăng nhập bị trả 3028 nếu gọi từ khách. Khi đã đăng nhập, lệnh sai vai trò bị trả 3029; LOGIN lặp lại bị trả 2012. Client cần giữ cùng socket sau LOGIN.
-- Dùng danh tính phiên để truy cập vé và cập nhật mật khẩu. VIEW_TICKET_DETAIL ràng buộc cả ticket_id lẫn user_id của phiên.
+- Dùng danh tính phiên để truy cập vé, ví và cập nhật mật khẩu. `VIEW_TICKET_DETAIL`, `PAY_BOOKING`, `CANCEL_BOOKING` và `REFUND_BOOKING` đều ràng buộc theo `user_id` của phiên.
+- Mọi truy vấn CSDL đều dùng MySQL Prepared Statements (`stmt_select`, `stmt_execute`, `stmt_get_int`, `stmt_get_string`).
 - Đường xử lý hiện tại log mã kết quả, hướng và FD. Giữ mật khẩu và payload xác thực ngoài log khi mở rộng.
-- Transport hiện là TCP thuần. Code xác thực so sánh mật khẩu với giá trị trong CSDL và lưu trực tiếp khi đăng ký hoặc đổi mật khẩu. Cần xác nhận phương án bảo vệ mật khẩu trước khi triển khai ngoài môi trường học tập.
+- Transport hiện là TCP thuần. Mật khẩu được băm bằng PBKDF2-HMAC-SHA256 (10.000 vòng) kèm salt ngẫu nhiên 32 ký tự hex (`security_utils.c`), không lưu hoặc so sánh mật khẩu thuần văn bản.
 
 ## 9. Open Issues / Protocol Decisions Pending
 
-- **Cao Anh/Minh xác nhận encoding.** Qt dùng UTF-8 nhưng lớp mạng và kết nối DB không ấn định hoặc xác thực UTF-8.
-- **Cao Anh/Minh xác nhận mã và payload.** README chỉ liệt kê nhóm tài khoản. Một số tên mã được tái sử dụng cho nhiều loại dữ liệu (1071, 1072, 1073, 1080). 2071, 2072 và 2092 gộp trường hợp rỗng và lỗi truy vấn. Chốt mã theo lệnh trước khi client bổ sung xử lý lỗi riêng.
-- **Đồng bộ client.** Header message còn khai báo makeAnnounceFilmMessage, trong khi dispatcher không có lệnh công bố phim. Console in trạng thái logout sau khi đọc mã nhưng bỏ qua giá trị trả về.
+- **Encoding.** Qt dùng UTF-8; CSDL `booking_v2.sql` dùng `utf8mb4`, nhưng lớp khung TCP chưa xác thực UTF-8 trên dây.
+- **Mã tái sử dụng.** Một số mã kết quả được dùng chung cho nhiều nhóm lệnh (1071, 1072, 1073, 1080) để giữ tương thích ngược với client hiện tại.
+- **Đồng bộ client.** Đã gỡ bỏ `makeAnnounceFilmMessage` không còn dùng; Console `handleLogout` đã kiểm tra mã `1030` trả về.
 - **Cache suất chiếu.** Đã bỏ (tuần 7). SHOW_SEATS và đặt vé đọc thẳng CSDL; suất thêm bằng ADD_SHOWTIME đặt được ngay, không cần khởi động lại server.
-- **Seed mẫu.** Dòng tài khoản longmh trong `db/data.txt` thiếu dấu nháy đóng tên hiển thị. Cần xác nhận seed trước khi dùng các tài khoản README cho regression.
-- **Keepalive.** Server trả 1240 (PONG) cho `PING` không tham số mà không mượn kết nối MySQL.
+- **Seed mẫu.** Đã chuẩn hóa tài khoản `admin` / `manager` / `user` (mật khẩu `123456`, băm PBKDF2) trong `db/booking_v2.sql` và `db/data.txt`.
+- **Keepalive.** Server trả 1240 (`PONG`) cho `PING` không tham số mà không mượn kết nối MySQL.
 
 ### Chạy regression
 

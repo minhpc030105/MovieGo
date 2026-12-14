@@ -53,10 +53,11 @@ int handle_show_seats(Session *session, const char *payload, char *resp_buf, siz
 }
 
 /* ---------------------------------------------------------------------------
- * BOOK_TICKETS: hold 1..10 seats of one showtime for HOLD_MINUTES minutes.
+ * BOOK_TICKETS: hold 1..10 seats of one future showtime for HOLD_MINUTES minutes.
  *   Request  BOOK_TICKETS CRLF showtime_id CRLF 12,13,14
  *   Success  1210 + one line  BOOKING|booking_id|PENDING|total|expires_at|12,13,14
- *   Errors   3037 bad seat list / seat not in the room, 3019 no such showtime,
+ *   Errors   3037 bad seat list / seat not in the room, 3019 unknown or already-started showtime,
+ *            3042 user reached MAX_PENDING_BOOKINGS_PER_USER active holds,
  *            3032 a seat is taken (the WHOLE order is rejected), 3031 busy, 3022 database error.
  * total_amount is computed here from showtimes.price; the client never sends it.
  * Runs with the showtime lock held and with its OWN pooled connection (booking_common.h).
@@ -66,17 +67,34 @@ static int book_in_transaction(MYSQL *db, Session *session, unsigned long long s
                                char *resp_buf, size_t buf_size) {
     if (!tx_begin(db)) return DB_QUERY_ERROR;
 
-    /* Row lock: also serialises other server processes (the in-process lock cannot). */
-    StmtRows *locked = stmt_select(db, "SELECT id FROM showtimes WHERE id = ? FOR UPDATE", "u", showtime_id);
+    /* Row lock: also serialises other server processes (the in-process lock cannot).
+     * Rejects non-existent showtimes and showtimes that have already started. */
+    StmtRows *locked = stmt_select(db,
+        "SELECT (start_time > NOW()) FROM showtimes WHERE id = ? FOR UPDATE", "u", showtime_id);
     if (!locked) {
         tx_rollback(db);
         return DB_QUERY_ERROR;
     }
     int found = locked->count;
+    int is_future = found > 0 && locked->data[0][0] && strcmp(locked->data[0][0], "1") == 0;
     free_stmt_rows(locked);
-    if (!found) {
+    if (!found || !is_future) {
         tx_rollback(db);
         return INVALID_SHOWTIME;
+    }
+
+    /* Cap concurrent unexpired PENDING holds per user to prevent seat-hoarding abuse. */
+    int pending_count = 0;
+    if (stmt_get_int(db, &pending_count,
+                     "SELECT COUNT(*) FROM bookings "
+                     "WHERE user_id = ? AND status = 'PENDING' AND expires_at > NOW()",
+                     "u", session->user_id) != 0) {
+        tx_rollback(db);
+        return DB_QUERY_ERROR;
+    }
+    if (pending_count >= MAX_PENDING_BOOKINGS_PER_USER) {
+        tx_rollback(db);
+        return TOO_MANY_PENDING_BOOKINGS;
     }
 
     /* All-or-nothing: if any seat is sold or held, reject the whole order. */
